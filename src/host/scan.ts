@@ -192,7 +192,7 @@ async function scanSource(descriptor: SourceDescriptor): Promise<CollectedGroup 
     if (parsed === MISSING) return null
     const servers: ScannedServer[] = []
     for (const raw of parsed.servers) {
-      const resolved = resolveProjectPlaceholders(withProjectCwd(raw, descriptor), descriptor)
+      const resolved = withProjectCwd(resolveProjectPlaceholders(raw, descriptor), descriptor)
       const unsupported = resolved.unsupported ?? placeholderUnsupported(resolved)
       servers.push({
         key: keyOf(descriptor, resolved),

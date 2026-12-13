@@ -6,7 +6,7 @@
 [![npm downloads](https://img.shields.io/npm/dm/dsh-mcp-link.svg)](https://www.npmjs.com/package/dsh-mcp-link)
 [![node](https://img.shields.io/node/v/dsh-mcp-link.svg)](https://www.npmjs.com/package/dsh-mcp-link)
 [![license](https://img.shields.io/npm/l/dsh-mcp-link.svg)](LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-0.2%2B-blue.svg)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-0.2%20%7C%200.3-blue.svg)](https://github.com/deepseek-ai/deepseek-harness)
 
 DSH 0.2+ · Node.js 22.19+ · MIT License
 
@@ -91,7 +91,7 @@ dsh plugin --profile desktop add dsh-mcp-link   # Web profile 用 --profile web
 
 ## 环境要求
 
-- DeepSeek Harness `0.2.0-rc.2` 及以上；已在 DSH `0.2.1-rc.2` 的 desktop 和 web profile 上验证。
+- DeepSeek Harness `^0.2.0-rc.2 || ^0.3.0-rc.1`；已在 DSH `0.2.1-rc.2` 的 desktop 和 web profile 上验证。
 - Node.js `22.19` 及以上，用于本地构建和测试。
 - pnpm 11，用于安装依赖和构建。
 
@@ -327,7 +327,7 @@ cordis.patch.yml                插件 bundle 的配置行
 dsh plugin --profile desktop add dsh-mcp-link   # use --profile web for the web profile
 ```
 
-Restart DSH, then open `MCP 链接` in the sidebar. Requires DSH `0.2.0-rc.2` or newer. Not supported: SSE transport, OAuth flows, and configs with unresolved `${input:...}` placeholders.
+Restart DSH, then open `MCP 链接` in the sidebar. Requires DSH `^0.2.0-rc.2 || ^0.3.0-rc.1`. Not supported: SSE transport, OAuth flows, and configs with unresolved `${input:...}` placeholders.
 
 ## License
 

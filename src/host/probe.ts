@@ -8,7 +8,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { McpTransport, TestFailureCode } from '../protocol.js'
 
 /** 与 DSH mcp-client 一致的客户端标识和协议版本。 */
-const CLIENT_INFO = Object.freeze({ name: 'dsh-mcp-link', version: '0.1.1' })
+const CLIENT_INFO = Object.freeze({ name: 'dsh-mcp-link', version: '0.1.2' })
 const PROTOCOL_VERSION = '2026-07-28'
 /** 单次测试的默认总超时。 */
 const DEFAULT_TIMEOUT_MS = 20_000
@@ -227,8 +227,9 @@ class StdioSession implements ProbeSession {
       env: childEnvironment(target.env),
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
-      // Windows 上的 npx 等命令是 .cmd 包装脚本，需要经由 shell 启动。
-      shell: process.platform === 'win32',
+      // 直接启动可执行文件，避免 cmd 重解析参数；保留 npx 等裸命令和批处理支持。
+      shell: process.platform === 'win32' &&
+        (/\.(cmd|bat)$/iu.test(command) || !/[\\/]/u.test(command) && !/\.exe$/iu.test(command)),
     }) as ChildProcessWithoutNullStreams
     this.child.stdout.setEncoding('utf8')
     this.child.stdout.on('data', (chunk: string) => { this.consume(chunk) })

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -161,6 +161,70 @@ test('returns 404 for an unknown entry id', async () => {
     assert.equal(response.status, 404)
     const payload = await response.json()
     assert.equal(payload.error.code, 'not-found')
+  } finally {
+    await rm(files.dir, { recursive: true, force: true })
+  }
+})
+
+test('uses only Connection-supported fetch methods', async () => {
+  const files = await fixtureFiles()
+  try {
+    const { routes } = routeOf({ entries: () => [] }, files.profile)
+    assert.deepEqual(routes.get('/api/mcp-setting/entry')?.methods, ['GET', 'POST'])
+    assert.deepEqual(routes.get('/api/mcp-setting/projects')?.methods, ['GET', 'POST'])
+    for (const route of routes.values()) {
+      for (const method of route.methods) {
+        assert.ok(['GET', 'HEAD', 'POST'].includes(method), `unexpected method ${method}`)
+      }
+    }
+  } finally {
+    await rm(files.dir, { recursive: true, force: true })
+  }
+})
+
+test('creates and updates entries through POST /api/mcp-setting/entry', async () => {
+  const files = await fixtureFiles()
+  try {
+    await writeFile(files.profile.patchPath, `- insert:
+    - id: mcp-edit
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: edit
+        transport: stdio
+        command: old-command
+`)
+    const { routes, logs } = routeOf({ entries: () => [] }, files.profile)
+    const route = routes.get('/api/mcp-setting/entry')
+    assert.ok(route)
+
+    const updateResponse = await route.fetch(request({
+      entryId: 'mcp-edit',
+      serverName: 'edited',
+      transport: 'stdio',
+      command: 'node',
+      env: [],
+      headers: [],
+    }, '/api/mcp-setting/entry'))
+    assert.equal(updateResponse.status, 200)
+    const updated = await updateResponse.json()
+    assert.equal(updated.ok, true)
+    assert.equal(updated.restartRequired, true)
+    assert.match(await readFile(files.profile.patchPath, 'utf8'), /serverName: edited/u)
+    assert.ok(logs.some(line => line.includes('entry=mcp-edit') && line.includes('applied=false')))
+
+    const createResponse = await route.fetch(request({
+      serverName: 'added',
+      transport: 'stdio',
+      command: 'node',
+      env: [],
+      headers: [],
+    }, '/api/mcp-setting/entry'))
+    assert.equal(createResponse.status, 200)
+    const created = await createResponse.json()
+    assert.equal(created.ok, true)
+    assert.equal(created.serverName, 'added')
+    assert.match(await readFile(files.profile.patchPath, 'utf8'), /serverName: added/u)
+    assert.ok(logs.some(line => line.includes(`entry=${created.entryId}`) && line.includes('entry_created')))
   } finally {
     await rm(files.dir, { recursive: true, force: true })
   }

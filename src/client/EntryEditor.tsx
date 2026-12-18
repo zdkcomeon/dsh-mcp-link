@@ -1,6 +1,6 @@
 /** 编辑一条已接入 DSH 的 MCP 连接配置。 */
 import { useState } from 'react'
-import { Button, Input, Modal, SegmentedControl, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input, Modal, SegmentedControl, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { EditableEntry, EditablePair, EditablePairInput, EntrySettings } from '../protocol.js'
 import type { McpSettingsSectionProps } from './Section.js'
 

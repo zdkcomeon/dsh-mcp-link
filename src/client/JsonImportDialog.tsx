@@ -1,6 +1,6 @@
 /** 从 JSON 导入一条 MCP。 */
 import { useEffect, useState } from 'react'
-import { Button, Input, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { CreateEntryRequest } from '../protocol.js'
 import { parseMcpJson } from './import-json.js'
 import type { McpSettingsSectionProps } from './Section.js'

@@ -1,5 +1,5 @@
 /** 设置页的数据读取与动作控制器。 */
-import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {
   CreateEntryRequest,
   CreateEntryResponse,
@@ -307,7 +307,7 @@ export class McpSettingsController {
     try {
       const body = request
       const result = await apiRequest<UpdateEntryResponse>('/entry', {
-        method: 'PUT',
+        method: 'POST',
         body: JSON.stringify(body),
       })
       this.setNotice({ kind: 'updated', restartRequired: result.restartRequired })
@@ -331,7 +331,7 @@ export class McpSettingsController {
     try {
       const body: ProjectsRequest = { projects }
       await apiRequest<ProjectsResponse>('/projects', {
-        method: 'PUT',
+        method: 'POST',
         body: JSON.stringify(body),
       })
       this.setNotice({ kind: 'projects-saved' })

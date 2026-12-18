@@ -1,3 +1,44 @@
+# dsh-mcp-link 0.2.0 发版说明
+
+- 发布日期：2026-12-18
+- 版本：0.2.0
+- 仓库：https://github.com/zdkcomeon/dsh-mcp-link
+- npm：https://www.npmjs.com/package/dsh-mcp-link
+
+## 版本概述
+
+适配 DeepSeek Harness 0.3.0-rc.4，更新依赖和调用方式，使插件可以在当前 DSH 0.3 运行时中加载和使用。
+
+## 主要变化
+
+- `engines.dsh` 更新为 `^0.3.0-rc.4`，`engines.node` 更新为 `^24.22.3 || >=26.13.1`。
+- DSH 客户端开发依赖更新为 `0.3.0-rc.4`；`@deepseek-ai/cordis` 更新为 `~4.2.1`，`@deepseek-ai/schemastery` 更新为 `~3.20.1`，React 和类型定义更新到 19.3。
+- 浏览器端改为从 `@deepseek-ai/dsh-client-ui-primitives/client` 和 `@deepseek-ai/dsh-client-ui-slots/client` 导入，匹配 DSH 0.3 把客户端基础包改为动态插件的加载方式。
+- 适配 DSH 0.3 的 Connection Fetch 路由只支持 `GET`、`HEAD` 和 `POST`：`/api/mcp-setting/projects` 的保存改用 `POST`；`/api/mcp-setting/entry` 的编辑改用 `POST` 并在请求体里带 `entryId`，不带 `entryId` 的 `POST` 仍然表示新增。
+- 构建产物使用更新后的依赖重新生成。
+
+## 兼容性
+
+- 支持 DSH 0.3.0-rc.4 及之后的 0.3.x 版本；不再支持 0.2.x。
+- 构建需要 Node.js `24.22.3` 及以上（24.x 系列），或 `26.13.1` 及以上。
+- 已有的 profile patch、系统配置和项目配置不需要迁移；升级只替换插件 bundle。
+
+## 安装与升级
+
+```sh
+dsh plugin --profile desktop add /absolute/path/to/dsh-mcp-link
+```
+
+Web profile 使用 `--profile web`。新增 bundle 后重启 DSH；只修改 `lib/client.js` 时刷新页面即可。
+
+## 验证
+
+- `pnpm verify` 通过，typecheck、build 和 52 个测试全部通过。
+- 在 DSH 0.3.0-rc.4 的 desktop profile 中以 `link:` 方式加载后，`settings.section`、`main` 和 `sidebar.panellist` 三个 Slot 的插件注册均为 active，`mcp_link_reconnect` 工具注册成功。
+- 用户确认可以在 DSH 页面中看到并展示插件。
+
+---
+
 # dsh-mcp-link 0.1.1 发版说明
 
 - 发布日期：2026-10-29

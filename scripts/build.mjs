@@ -42,8 +42,8 @@ const result = await build({
     'react-dom',
     '@deepseek-ai/cordis',
     '@deepseek-ai/dsh-client-store',
-    '@deepseek-ai/dsh-client-ui-slots',
-    '@deepseek-ai/dsh-client-ui-primitives',
+    '@deepseek-ai/dsh-client-ui-slots/client',
+    '@deepseek-ai/dsh-client-ui-primitives/client',
   ],
   banner: {
     js: `window.__ModuleLoader__.load({\n\tid: ${JSON.stringify(packageName)},\n\tfactory: (require) => {\n\t\tvar module = { exports: {} };\n\t\tvar exports = module.exports;`,

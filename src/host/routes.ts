@@ -7,10 +7,13 @@ import { scanAll, type LoaderLike, type ProfileLike } from './scan.js'
 import { readProjects } from './state.js'
 import { testConnection } from './test.js'
 
+/** Connection Fetch 路由允许的 HTTP 方法。DSH 0.3 只接受 GET、HEAD 和 POST。 */
+type FetchMethod = 'GET' | 'HEAD' | 'POST'
+
 /** Connection Fetch 路由的最小结构。 */
 interface FetchRoute {
   readonly path: string
-  readonly methods: readonly string[]
+  readonly methods: readonly FetchMethod[]
   readonly requestBody: 'buffered'
   readonly fetch: (request: Request) => Promise<Response>
 }
@@ -64,13 +67,13 @@ export function registerRoutes(context: RoutesContext): void {
     },
     {
       path: `${API_BASE}/projects`,
-      methods: ['GET', 'PUT'],
+      methods: ['GET', 'POST'],
       requestBody: 'buffered',
       fetch: request => handle(context, request, projects),
     },
     {
       path: `${API_BASE}/entry`,
-      methods: ['GET', 'PUT', 'POST'],
+      methods: ['GET', 'POST'],
       requestBody: 'buffered',
       fetch: request => handle(context, request, entry),
     },
@@ -144,18 +147,20 @@ async function entry(context: RoutesContext, request: Request): Promise<Response
     return json(response)
   }
   if (request.method === 'POST') {
-    const body = await readJson<CreateEntryRequest>(request)
+    const body = await readJson<CreateEntryRequest & { entryId?: unknown }>(request)
+    if (body.entryId !== undefined) {
+      if (typeof body.entryId !== 'string' || body.entryId === '') {
+        throw new ActionError(400, 'invalid-request', 'entryId 必须是非空字符串')
+      }
+      const response = await updateEntry(actionContext(context), body as UpdateEntryRequest)
+      context.log.info(`mcp_setting.entry_updated: entry=${body.entryId} applied=${String(response.applied)}`)
+      return json(response)
+    }
     const response = await createEntry(actionContext(context), body)
     context.log.info(`mcp_setting.entry_created: entry=${response.entryId} applied=${String(response.applied)}`)
     return json(response)
   }
-  const body = await readJson<UpdateEntryRequest>(request)
-  if (typeof body.entryId !== 'string' || body.entryId === '') {
-    throw new ActionError(400, 'invalid-request', '缺少 entryId')
-  }
-  const response = await updateEntry(actionContext(context), body)
-  context.log.info(`mcp_setting.entry_updated: entry=${body.entryId} applied=${String(response.applied)}`)
-  return json(response)
+  throw new ActionError(405, 'method-not-allowed', '只支持 GET 和 POST')
 }
 
 async function test(context: RoutesContext, request: Request): Promise<Response> {

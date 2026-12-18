@@ -132,7 +132,7 @@ export interface CreateEntryResponse {
   readonly restartRequired: boolean
 }
 
-/** 更新一条已接入 MCP 的配置。 */
+/** 更新一条已接入 MCP 的配置；与新增共用 `POST /api/mcp-setting/entry`，带 entryId 时表示编辑。 */
 export interface UpdateEntryRequest extends EntrySettings {
   readonly entryId: string
 }

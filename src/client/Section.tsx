@@ -1,7 +1,7 @@
 /** MCP 链接设置页。 */
 import { useEffect, useState, type KeyboardEvent } from 'react'
-import { Button, Input, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale, InjectFace } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, Input, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale, InjectFace } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CreateEntryRequest, DshMcpEntry, EditableEntry, EntrySettings, McpSourceGroup, PublicMcpServer, TestConnectionResult, TestFailureCode } from '../protocol.js'
 import type { McpSettingsInjected, McpSnapshot, McpTestState, McpTestTarget, WorkspaceOption } from './controller.js'
 import { testKeyOf } from './controller.js'

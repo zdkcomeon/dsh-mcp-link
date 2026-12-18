@@ -13,7 +13,7 @@ import { McpSettingsPanel, McpSettingsSection } from './Section.js'
 import { en, zh, NS, type McpLocaleKey } from './locales.js'
 import { STYLE_TEXT } from './styles.js'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** MCP 链接设置页文案。 */
     'settings.mcpSetting': McpLocaleKey

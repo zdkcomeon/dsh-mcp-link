@@ -10,8 +10,8 @@ import {
   Modal,
   Pill,
   Tag,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { WorkspaceOption } from './controller.js'
 import type { McpSettingsSectionProps } from './Section.js'
 

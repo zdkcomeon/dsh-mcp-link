@@ -127,7 +127,12 @@ test('resolves project workspace placeholders and keeps unresolved input variabl
     await mkdir(profile, { recursive: true })
     await writeFile(join(project, '.mcp.json'), JSON.stringify({
       mcpServers: {
-        local: { command: 'node', args: ['${workspaceFolder}/server.js'] },
+        local: {
+          command: 'node',
+          args: ['${workspaceFolder}/server.js'],
+          cwd: '${workspaceFolder}/services',
+        },
+        relativeCwd: { command: 'node', cwd: 'services' },
         needsInput: { command: 'node', args: ['${input:token}'] },
       },
     }))
@@ -143,8 +148,11 @@ test('resolves project workspace placeholders and keeps unresolved input variabl
     const servers = result.response.projects[0]?.sources.flatMap(source => source.servers) ?? []
     const local = servers.find(server => server.name === 'local')
     assert.deepEqual(local?.args, [`${project}/server.js`])
+    assert.equal(local?.cwd, `${project}/services`)
     assert.equal(local?.unsupported, undefined)
+    assert.equal(servers.find(server => server.name === 'relativeCwd')?.cwd, join(project, 'services'))
     const needsInput = servers.find(server => server.name === 'needsInput')
+    assert.equal(needsInput?.cwd, project)
     assert.match(String(needsInput?.unsupported), /input/)
   } finally {
     await rm(dir, { recursive: true, force: true })

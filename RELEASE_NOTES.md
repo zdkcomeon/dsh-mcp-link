@@ -1,3 +1,42 @@
+# dsh-mcp-link 0.3.0 发版说明
+
+- 发布日期：2026-12-28
+- 版本：0.3.0
+- 仓库：https://github.com/zdkcomeon/dsh-mcp-link
+- npm：https://www.npmjs.com/package/dsh-mcp-link
+
+## 版本概述
+
+适配 DeepSeek Harness 0.4.0-rc.1，更新依赖版本并兼容 0.4 的工作区环境模型。
+
+## 主要变化
+
+- `engines.dsh` 更新为 `^0.4.0-rc.1`。
+- DSH 客户端开发依赖更新为 `0.4.0-rc.1`；`@deepseek-ai/cordis` 更新为 `~4.3.0`，`@deepseek-ai/schemastery` 更新为 `~3.21.0`。
+- 项目工作区下拉列表按主目录去重，适配 DSH 0.4 允许多个工作区共享同一目录的模型。
+- 构建产物使用更新后的依赖重新生成。
+
+## 兼容性
+
+- 支持 DSH 0.4.0-rc.1 及之后的 0.4.x 版本；不再支持 0.3.x。
+- 构建需要 Node.js `24.22.3` 及以上（24.x 系列），或 `26.13.1` 及以上。
+- 已有的 profile patch、系统配置和项目配置不需要迁移；DSH 0.4 的工作区存储升级由 DSH 自身完成。
+
+## 安装与升级
+
+```sh
+dsh plugin --profile desktop add /absolute/path/to/dsh-mcp-link
+```
+
+Web profile 使用 `--profile web`。升级 bundle 版本后，在插件管理页重新启用一次即可重新组合，无需重启 DSH。
+
+## 验证
+
+- `pnpm verify` 通过，typecheck、build 和 52 个测试全部通过。
+- 在 DSH 0.4.0-rc.1 的 desktop profile 中重新组合后，`include:dsh-mcp-link` 行为 active，三个 Slot 注册（`settings.section`、`main`、`sidebar.panellist`）均为 active，`mcp_link_reconnect` 工具注册成功并通过了一次不存在目标的查询验证。
+
+---
+
 # dsh-mcp-link 0.2.0 发版说明
 
 - 发布日期：2026-12-18

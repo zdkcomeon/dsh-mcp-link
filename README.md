@@ -6,9 +6,9 @@
 [![npm downloads](https://img.shields.io/npm/dm/dsh-mcp-link.svg)](https://www.npmjs.com/package/dsh-mcp-link)
 [![node](https://img.shields.io/node/v/dsh-mcp-link.svg)](https://www.npmjs.com/package/dsh-mcp-link)
 [![license](https://img.shields.io/npm/l/dsh-mcp-link.svg)](LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-0.3.x-blue.svg)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-0.4.x-blue.svg)](https://github.com/deepseek-ai/deepseek-harness)
 
-DSH 0.3.x · Node.js 24.22.3+ · MIT License
+DSH 0.4.x · Node.js 24.22.3+ · MIT License
 
 npm: [dsh-mcp-link](https://www.npmjs.com/package/dsh-mcp-link) · GitHub: [zdkcomeon/dsh-mcp-link](https://github.com/zdkcomeon/dsh-mcp-link) · 发版说明：[RELEASE_NOTES.md](RELEASE_NOTES.md)
 
@@ -91,7 +91,7 @@ dsh plugin --profile desktop add dsh-mcp-link   # Web profile 用 --profile web
 
 ## 环境要求
 
-- DeepSeek Harness `0.3.0-rc.4` 及之后的 0.3.x 版本；已在 DSH `0.3.0-rc.4` 的 desktop profile 上验证。
+- DeepSeek Harness `0.4.0-rc.1` 及之后的 0.4.x 版本；已在 DSH `0.4.0-rc.1` 的 desktop profile 上验证。
 - Node.js `24.22.3` 及以上（24.x 系列），或 `26.13.1` 及以上，用于本地构建和测试。
 - pnpm 11，用于安装依赖和构建。
 
@@ -224,7 +224,7 @@ Agent 可以直接调用 `mcp_link_reconnect` 工具重连：传错误信息里�
 | `POST` | `/api/mcp-setting/test` | 按 `entryId` 或扫描结果的 `key` 测试一次连接 |
 | `POST` | `/api/mcp-setting/reconnect` | 按 `entryId` 或 `serverName` 重新加载一条已接入的 MCP |
 
-DSH 0.3 的 Connection Fetch 路由只支持 `GET`、`HEAD` 和 `POST`，所以保存项目和编辑 MCP 使用 `POST`；`/api/mcp-setting/entry` 是否编辑由请求体是否带 `entryId` 区分。
+DSH 0.3 起 Connection Fetch 路由只支持 `GET`、`HEAD` 和 `POST`，所以保存项目和编辑 MCP 使用 `POST`；`/api/mcp-setting/entry` 是否编辑由请求体是否带 `entryId` 区分。
 
 ### 配置写入
 
@@ -329,7 +329,7 @@ cordis.patch.yml                插件 bundle 的配置行
 dsh plugin --profile desktop add dsh-mcp-link   # use --profile web for the web profile
 ```
 
-Restart DSH, then open `MCP 链接` in the sidebar. Requires DSH `0.3.0-rc.4` or a later 0.3.x release and Node.js `24.22.3+` (or `26.13.1+`). Not supported: SSE transport, OAuth flows, and configs with unresolved `${input:...}` placeholders.
+Restart DSH, then open `MCP 链接` in the sidebar. Requires DSH `0.4.0-rc.1` or a later 0.4.x release and Node.js `24.22.3+` (or `26.13.1+`). Not supported: SSE transport, OAuth flows, and configs with unresolved `${input:...}` placeholders.
 
 ## License
 

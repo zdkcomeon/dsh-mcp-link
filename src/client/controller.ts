@@ -406,14 +406,20 @@ export class McpSettingsController {
   private syncWorkspaces(): void {
     if (this.disposed) return
     const snapshot = this.workspaceSource.getSnapshot()
-    const workspacePaths = new Set(snapshot.items.map(item => item.path))
-    const workspaces: WorkspaceOption[] = snapshot.items.map(item => ({
-      id: item.workspaceId,
-      path: item.path,
-      title: item.title.trim() === '' ? baseName(item.path) : item.title,
-      selected: this.selectedPaths.has(item.path),
-      custom: false,
-    }))
+    const workspacePaths = new Set<string>()
+    const workspaces: WorkspaceOption[] = []
+    for (const item of snapshot.items) {
+      // DSH 0.4 允许多个工作区共用同一目录；项目扫描和已选状态都以目录为键，这里按目录去重。
+      if (workspacePaths.has(item.path)) continue
+      workspacePaths.add(item.path)
+      workspaces.push({
+        id: item.workspaceId,
+        path: item.path,
+        title: item.title.trim() === '' ? baseName(item.path) : item.title,
+        selected: this.selectedPaths.has(item.path),
+        custom: false,
+      })
+    }
     for (const path of this.selectedPaths) {
       if (workspacePaths.has(path)) continue
       workspaces.push({

@@ -1,7 +1,7 @@
 /** 浏览器半读取 DSH 工作区列表所需的最小类型。 */
 export interface WorkspaceViewLike {
   readonly workspaceId: string
-  /** 工作区的规范目录路径。 */
+  /** 工作区的默认主目录，即默认环境里的第一个目录。 */
   readonly path: string
   /** 用户可见的工作区标题。 */
   readonly title: string

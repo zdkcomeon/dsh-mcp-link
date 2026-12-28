@@ -7,7 +7,7 @@ import { scanAll, type LoaderLike, type ProfileLike } from './scan.js'
 import { readProjects } from './state.js'
 import { testConnection } from './test.js'
 
-/** Connection Fetch 路由允许的 HTTP 方法。DSH 0.3 只接受 GET、HEAD 和 POST。 */
+/** Connection Fetch 路由允许的 HTTP 方法。DSH 0.3 起只接受 GET、HEAD 和 POST。 */
 type FetchMethod = 'GET' | 'HEAD' | 'POST'
 
 /** Connection Fetch 路由的最小结构。 */

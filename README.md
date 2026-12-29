@@ -290,11 +290,11 @@ pnpm verify      # build + typecheck + test
 `.github/workflows/publish.yml` 在推送 `v*` tag 时自动发布到 npm：
 
 1. 更新 `package.json` 的 `version` 和 `RELEASE_NOTES.md` 并提交。
-2. 推送与版本一致的 tag，例如 `v0.3.0`：
+2. 推送与版本一致的 tag，例如 `v0.3.1`：
 
 ```sh
-git tag v0.3.0
-git push origin v0.3.0
+git tag v0.3.1
+git push origin v0.3.1
 ```
 
 workflow 会检查 tag 与 `package.json` 版本一致，运行 `pnpm verify`，再通过 npm trusted publishing（OIDC）发布；如果该版本已经在 npm 上，则跳过发布。

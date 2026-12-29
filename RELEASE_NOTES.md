@@ -1,3 +1,42 @@
+# dsh-mcp-link 0.3.1 发版说明
+
+- 发布日期：2026-12-29
+- 版本：0.3.1
+- 仓库：https://github.com/zdkcomeon/dsh-mcp-link
+- npm：https://www.npmjs.com/package/dsh-mcp-link
+
+## 版本概述
+
+修复项目级 MCP 的 `cwd` 占位符解析问题，并加入 npm 自动发布 workflow。
+
+## 主要变化
+
+- 项目级 MCP 先展开 `${workspaceFolder}` 等占位符，再处理 `cwd` 的相对路径拼接，修复 `${workspaceFolder}/services` 被解析成重复目录的问题。
+- 新增测试覆盖占位符绝对路径、相对 `cwd` 和省略 `cwd` 的情况。
+- 新增 `.github/workflows/publish.yml`：推送 `v*` tag 时校验版本并运行 `pnpm verify`，通过 npm trusted publishing（OIDC）自动发布；已发布的版本会跳过。
+- README 补充自动发布说明。
+
+## 兼容性
+
+- 支持 DSH 0.4.0-rc.1 及之后的 0.4.x 版本。
+- 构建需要 Node.js `24.22.3` 及以上（24.x 系列），或 `26.13.1` 及以上。
+- 已有的 profile patch、系统配置和项目配置不需要迁移。
+
+## 安装与升级
+
+```sh
+dsh plugin --profile desktop add /absolute/path/to/dsh-mcp-link
+```
+
+Web profile 使用 `--profile web`。升级 bundle 后需要重新组合一次或在插件管理页重新启用，使新版本生效。
+
+## 验证
+
+- `pnpm verify` 通过，typecheck、build 和 52 个测试全部通过。
+- PR #1 的占位符 `cwd` 回归用例已在当前 main 上验证：不带修复时失败，带修复时通过。
+
+---
+
 # dsh-mcp-link 0.3.0 发版说明
 
 - 发布日期：2026-12-28

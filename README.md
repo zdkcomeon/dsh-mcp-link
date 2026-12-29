@@ -285,6 +285,30 @@ pnpm verify      # build + typecheck + test
 - 修改 Host 代码后重启 DSH。
 - 修改 `lib/client.js` 后刷新页面，或依赖客户端 HMR。
 
+### 自动发布
+
+`.github/workflows/publish.yml` 在推送 `v*` tag 时自动发布到 npm：
+
+1. 更新 `package.json` 的 `version` 和 `RELEASE_NOTES.md` 并提交。
+2. 推送与版本一致的 tag，例如 `v0.3.0`：
+
+```sh
+git tag v0.3.0
+git push origin v0.3.0
+```
+
+workflow 会检查 tag 与 `package.json` 版本一致，运行 `pnpm verify`，再通过 npm trusted publishing（OIDC）发布；如果该版本已经在 npm 上，则跳过发布。
+
+首次使用前需要在 npmjs.com 的 `dsh-mcp-link` 包设置页 -> Trusted Publisher 添加 GitHub Actions：
+
+- Organization or user：`zdkcomeon`
+- Repository：`dsh-mcp-link`
+- Workflow filename：`publish.yml`
+- Environment name 留空
+- 勾选 `Allow npm publish`
+
+不需要配置 `NPM_TOKEN` secret。Trusted Publisher 配置创建后需要在 2 天内完成第一次发布，否则配置会过期。
+
 ### 目录
 
 ```text

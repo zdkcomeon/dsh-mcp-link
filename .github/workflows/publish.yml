@@ -1,0 +1,72 @@
+name: Publish to npm
+
+# Pushes matching v* tags publish to npm through Trusted Publishing (OIDC).
+# One-time setup on npmjs.com: dsh-mcp-link -> Settings -> Trusted publishing.
+#   Organization or user: zdkcomeon
+#   Repository: dsh-mcp-link
+#   Workflow filename: publish.yml
+#   Allowed actions: Allow npm publish
+# No NPM_TOKEN secret is needed.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: npm-publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'zdkcomeon/dsh-mcp-link'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11.22.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.22.3
+
+      - name: Check tag matches package.json version
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#v}"
+          version="$(node -p "require('./package.json').version")"
+          echo "tag=${tag} package.json=${version}"
+          if [ "$tag" != "$version" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match package.json version ${version}"
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify package
+        run: pnpm verify
+
+      - name: Check whether this version is already published
+        id: published
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if npm view "dsh-mcp-link@${version}" version --registry=https://registry.npmjs.org >/dev/null 2>&1; then
+            echo "dsh-mcp-link@${version} is already published; skipping publish."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish to npm
+        if: steps.published.outputs.skip != 'true'
+        run: npm publish --registry=https://registry.npmjs.org --access public --provenance

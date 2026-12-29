@@ -7,8 +7,9 @@
 [![node](https://img.shields.io/node/v/dsh-mcp-link.svg)](https://www.npmjs.com/package/dsh-mcp-link)
 [![license](https://img.shields.io/npm/l/dsh-mcp-link.svg)](LICENSE)
 [![DSH](https://img.shields.io/badge/DSH-0.4.x-blue.svg)](https://github.com/deepseek-ai/deepseek-harness)
+[![Publish to npm](https://github.com/zdkcomeon/dsh-mcp-link/actions/workflows/publish.yml/badge.svg)](https://github.com/zdkcomeon/dsh-mcp-link/actions/workflows/publish.yml)
 
-DSH 0.4.x · Node.js 24.22.3+ · MIT License
+当前版本 `0.3.1` · DSH 0.4.x · Node.js 24.22.3+ · MIT License
 
 npm: [dsh-mcp-link](https://www.npmjs.com/package/dsh-mcp-link) · GitHub: [zdkcomeon/dsh-mcp-link](https://github.com/zdkcomeon/dsh-mcp-link) · 发版说明：[RELEASE_NOTES.md](RELEASE_NOTES.md)
 
@@ -51,7 +52,7 @@ dsh plugin --profile desktop add dsh-mcp-link   # Web profile 用 --profile web
 - **编辑 MCP**：修改服务名、传输方式、命令、参数、工作目录、环境变量、URL、请求头和工具调用超时。
 - **配置保留**：表单未覆盖的字段会原样保留；未修改的 `!!js` 表达式保留原标签。
 - **移除 MCP**：删除当前 profile patch 中由本插件插入的条目，不修改源配置。
-- **项目变量替换**：`${workspaceFolder}`、`${workspaceRoot}`、`${projectPath}`、`${cwd}` 会替换为项目路径。
+- **项目变量替换**：`${workspaceFolder}`、`${workspaceRoot}`、`${projectPath}`、`${cwd}` 会替换为项目路径；`cwd` 会先展开占位符，再解析相对路径。
 
 ## 界面预览
 
@@ -159,7 +160,7 @@ pnpm build
 3. 勾选变化后自动重新扫描项目内的 MCP 配置。
 4. 下拉底部的 `添加自定义路径` 可以扫描未登记为工作区的目录。
 
-项目来源中的 workspace 占位符会自动替换为项目路径。其他 `${...}` 占位符需要先在源配置中补全。
+项目来源中的 workspace 占位符会自动替换为项目路径；`cwd` 的相对路径以项目目录为基准，省略 `cwd` 时默认为项目目录。其他 `${...}` 占位符需要先在源配置中补全。
 
 ### 测试连接
 
@@ -308,6 +309,8 @@ workflow 会检查 tag 与 `package.json` 版本一致，运行 `pnpm verify`，
 - 勾选 `Allow npm publish`
 
 不需要配置 `NPM_TOKEN` secret。Trusted Publisher 配置创建后需要在 2 天内完成第一次发布，否则配置会过期。
+
+本仓库已经完成这项配置，`0.3.1` 已由 `v0.3.1` tag 触发的 workflow 发布。
 
 ### 目录
 

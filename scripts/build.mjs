@@ -41,7 +41,6 @@ const result = await build({
     'react/jsx-runtime',
     'react-dom',
     '@deepseek-ai/cordis',
-    '@deepseek-ai/dsh-client-store',
     '@deepseek-ai/dsh-client-ui-slots/client',
     '@deepseek-ai/dsh-client-ui-primitives/client',
   ],

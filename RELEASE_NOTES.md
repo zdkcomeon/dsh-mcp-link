@@ -1,3 +1,43 @@
+# dsh-mcp-link 0.3.2 发版说明
+
+- 发布日期：2026-12-29
+- 版本：0.3.2
+- 仓库：https://github.com/zdkcomeon/dsh-mcp-link
+- npm：https://www.npmjs.com/package/dsh-mcp-link
+
+## 版本概述
+
+按 awesome-dsh-plugin 的插件清单规范，把官方 `@deepseek-ai/*` 运行时依赖改到 `peerDependencies`，并补齐与 DSH 0.4 共享客户端包的版本声明。
+
+## 主要变化
+
+- 将 `@deepseek-ai/schemastery` 从 `dependencies` 移到 `peerDependencies`，同时保留在 `devDependencies` 供构建和类型检查。
+- 为 DSH 客户端共享包增加 `peerDependencies`：`@deepseek-ai/dsh-client-locale`、`@deepseek-ai/dsh-client-ui-layout`、`@deepseek-ai/dsh-client-ui-primitives`、`@deepseek-ai/dsh-client-ui-renderer`、`@deepseek-ai/dsh-client-ui-settings`、`@deepseek-ai/dsh-client-ui-sidebar`、`@deepseek-ai/dsh-client-ui-slots`，范围均为 `^0.4.0-rc.1`；`react` 的 peer 范围为 `^19.3.1`。
+- `@deepseek-ai/cordis` 的 peer 范围更新为 `^4.3.0`。
+- 构建脚本移除未使用的 `@deepseek-ai/dsh-client-store` 外部依赖声明；该包仍保留为类型检查用的 `devDependency`。
+- 构建产物使用更新后的依赖重新生成。
+
+## 兼容性
+
+- 支持 DSH 0.4.0-rc.1 及之后的 0.4.x 版本。
+- 构建需要 Node.js `24.22.3` 及以上（24.x 系列），或 `26.13.1` 及以上。
+- 已有的 profile patch、系统配置和项目配置不需要迁移。
+
+## 安装与升级
+
+```sh
+dsh plugin --profile desktop add dsh-mcp-link@0.3.2
+```
+
+Web profile 使用 `--profile web`。升级 bundle 后需要重新组合一次或在插件管理页重新启用，使新版本生效。
+
+## 验证
+
+- `pnpm verify` 通过，typecheck、build 和 52 个测试全部通过。
+- npm 0.3.2 的 `engines.dsh` 为 `^0.4.0-rc.1`，`peerDependencies` 包含 DSH 客户端共享包和 `@deepseek-ai/schemastery`。
+
+---
+
 # dsh-mcp-link 0.3.1 发版说明
 
 - 发布日期：2026-12-29

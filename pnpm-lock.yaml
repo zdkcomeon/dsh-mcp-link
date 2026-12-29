@@ -8,9 +8,6 @@ importers:
 
   .:
     dependencies:
-      '@deepseek-ai/schemastery':
-        specifier: ~3.21.0
-        version: 3.21.0
       smol-toml:
         specifier: ^1.4.2
         version: 1.9.1
@@ -45,6 +42,9 @@ importers:
       '@deepseek-ai/dsh-client-ui-slots':
         specifier: 0.4.0-rc.1
         version: 0.4.0-rc.1(@deepseek-ai/cordis@4.3.0)
+      '@deepseek-ai/schemastery':
+        specifier: ~3.21.0
+        version: 3.21.0
       '@types/node':
         specifier: ^24.19.5
         version: 24.19.5

@@ -22,6 +22,7 @@ import type {
 } from '../protocol.js'
 import { API_BASE } from '../protocol.js'
 import { SnapshotStore } from './store.js'
+import { collectTestGroups, testKeyOf, type McpTestGroup, type McpTestTarget } from './test-targets.js'
 import type { WorkspaceSourceLike } from './workspaces.js'
 
 /** 一次性操作结果。 */
@@ -33,6 +34,13 @@ export type McpNotice =
   | { readonly kind: 'projects-saved' }
   | { readonly kind: 'reconnected'; readonly connected: boolean; readonly message?: string }
   | { readonly kind: 'reconnect-failed'; readonly message: string }
+  | {
+    readonly kind: 'tested-all'
+    readonly connected: number
+    readonly failed: number
+    readonly rows: number
+    readonly failedNames: readonly string[]
+  }
   | { readonly kind: 'error'; readonly message: string }
 
 /** 下拉列表中的一项工作区或自定义项目。 */
@@ -45,20 +53,16 @@ export interface WorkspaceOption {
   readonly custom: boolean
 }
 
-/** 连接测试目标：DSH 已加载的条目，或扫描到的系统/项目服务。 */
-export type McpTestTarget =
-  | { readonly kind: 'dsh'; readonly entryId: string }
-  | { readonly kind: 'source'; readonly key: string }
-
 /** 一次连接测试在页面里的状态。 */
 export type McpTestState =
   | { readonly phase: 'running' }
   | { readonly phase: 'done'; readonly result: TestConnectionResult }
   | { readonly phase: 'error'; readonly message: string }
 
-/** 测试结果在快照里的稳定键。 */
-export function testKeyOf(target: McpTestTarget): string {
-  return target.kind === 'dsh' ? `dsh:${target.entryId}` : `source:${target.key}`
+/** 一键测试全部 MCP 时的进度；按合并后的探测目标计数。 */
+export interface McpTestAllProgress {
+  readonly total: number
+  readonly completed: number
 }
 
 /** 页面快照。 */
@@ -71,6 +75,8 @@ export interface McpSnapshot {
   readonly notice?: McpNotice
   /** 每个目标最近一次连接测试的状态。 */
   readonly tests: Readonly<Record<string, McpTestState>>
+  /** 一键测试全部 MCP 的进度；空闲时省略。 */
+  readonly testAll?: McpTestAllProgress
   /** 工作区列表加手动添加的路径。 */
   readonly workspaces: readonly WorkspaceOption[]
   /** 工作区列表的加载状态。 */
@@ -88,6 +94,8 @@ export interface McpSettingsInjected {
   unlink: (entryId: string) => Promise<boolean>
   /** 测试一条 MCP 的连接，结果写入快照；请求失败时返回 undefined。 */
   test: (target: McpTestTarget) => Promise<TestConnectionResult | undefined>
+  /** 测试当前页面所有可测试的 MCP，逐行更新结果并汇总。 */
+  testAll: () => Promise<void>
   /** 重新加载一条已接入 MCP 的 mcp-client 条目。 */
   reconnect: (entryId: string) => Promise<boolean>
   /** 读取一条已接入 MCP 的可编辑配置。 */
@@ -112,11 +120,16 @@ const INITIAL: McpSnapshot = {
   workspaceState: 'loading',
 }
 
+/** 一键测试全部 MCP 时同时进行的探测量。 */
+const TEST_ALL_CONCURRENCY = 4
+const TEST_ALL_BUSY = 'test-all'
+
 /** 管理页面状态与所有 Host 请求。 */
 export class McpSettingsController {
   private readonly store = new SnapshotStore<McpSnapshot>(INITIAL)
   private readonly workspaceSource: WorkspaceSourceLike
   private readonly unsubscribeWorkspaces: () => void
+  private readonly runningTests = new Map<string, Promise<TestConnectionResult | undefined>>()
   private selectedPaths = new Set<string>()
   private generation = 0
   private disposed = false
@@ -131,6 +144,7 @@ export class McpSettingsController {
 
   /** 读取一次扫描结果。 */
   async refresh(): Promise<void> {
+    this.clearTestAllNotice()
     const generation = ++this.generation
     this.patch(current => {
       const { error: _error, ...rest } = current
@@ -212,7 +226,101 @@ export class McpSettingsController {
   /** 测试一条 MCP 的连接；结果只更新这一行的状态，不弹全局提示。 */
   async test(target: McpTestTarget): Promise<TestConnectionResult | undefined> {
     const key = testKeyOf(target)
-    if (this.store.getSnapshot().tests[key]?.phase === 'running') return undefined
+    const running = this.runningTests.get(key)
+    if (running !== undefined) return running
+    const snapshot = this.store.getSnapshot()
+    if (snapshot.busy.includes(TEST_ALL_BUSY)) return undefined
+    if (snapshot.tests[key]?.phase === 'running') return undefined
+    if (snapshot.notice?.kind === 'tested-all') this.setNotice(undefined)
+    return this.launchTest(target, key)
+  }
+
+  /** 一键测试当前页面所有可测试的 MCP，逐个更新行内结果，结束后给出汇总提示。 */
+  async testAll(): Promise<void> {
+    const snapshot = this.store.getSnapshot()
+    if (snapshot.busy.length > 0) return
+    if (snapshot.data === undefined) return
+    const groups = collectTestGroups(snapshot.data)
+    if (groups.length === 0) return
+    const total = groups.length
+    const rows = groups.reduce((sum, group) => sum + group.members.length, 0)
+    const queue = [...groups]
+    this.setNotice(undefined)
+    this.patch(current => {
+      const tests: Record<string, McpTestState> = { ...current.tests }
+      for (const group of groups) {
+        for (const member of group.members) tests[testKeyOf(member)] = { phase: 'running' }
+      }
+      return {
+        ...current,
+        busy: addBusy(current.busy, TEST_ALL_BUSY),
+        testAll: { total, completed: 0 },
+        tests,
+      }
+    })
+    let connected = 0
+    let failed = 0
+    const failedNames: string[] = []
+    const worker = async (): Promise<void> => {
+      for (;;) {
+        const group = queue.shift()
+        if (group === undefined) return
+        const result = await this.probeGroup(group)
+        if (result?.connected === true) connected++
+        else {
+          failed++
+          if (!failedNames.includes(group.label)) failedNames.push(group.label)
+        }
+        this.patch(current => current.testAll === undefined
+          ? current
+          : { ...current, testAll: { total, completed: current.testAll.completed + 1 } })
+      }
+    }
+    try {
+      await Promise.all(Array.from({ length: Math.min(TEST_ALL_CONCURRENCY, total) }, () => worker()))
+    } finally {
+      this.patch(current => {
+        const { testAll: _testAll, ...rest } = current
+        return { ...rest, busy: removeBusy(current.busy, TEST_ALL_BUSY) }
+      })
+      this.setNotice({ kind: 'tested-all', connected, failed, rows, failedNames })
+    }
+  }
+
+  /** 探测一组共享连接的行，并把结果同步给组内所有行。 */
+  private async probeGroup(group: McpTestGroup): Promise<TestConnectionResult | undefined> {
+    const primaryKey = testKeyOf(group.primary)
+    const result = await this.launchTest(group.primary, primaryKey)
+    if (group.members.length === 1) return result
+    const primaryState = this.store.getSnapshot().tests[primaryKey]
+    const errorMessage = primaryState?.phase === 'error' ? primaryState.message : 'connection test failed'
+    this.patch(current => {
+      const tests: Record<string, McpTestState> = { ...current.tests }
+      for (const member of group.members) {
+        const key = testKeyOf(member)
+        if (key === primaryKey) continue
+        tests[key] = result === undefined
+          ? { phase: 'error', message: errorMessage }
+          : { phase: 'done', result: resultForMember(result, member) }
+      }
+      return { ...current, tests }
+    })
+    return result
+  }
+
+  /** 启动一次连接测试；相同目标已有测试在进行时复用同一个请求。 */
+  private launchTest(target: McpTestTarget, key: string): Promise<TestConnectionResult | undefined> {
+    const running = this.runningTests.get(key)
+    if (running !== undefined) return running
+    const promise = this.executeTest(target, key)
+    this.runningTests.set(key, promise)
+    void promise.finally(() => {
+      if (this.runningTests.get(key) === promise) this.runningTests.delete(key)
+    })
+    return promise
+  }
+
+  private async executeTest(target: McpTestTarget, key: string): Promise<TestConnectionResult | undefined> {
     this.patch(current => ({
       ...current,
       tests: { ...current.tests, [key]: { phase: 'running' } },
@@ -376,6 +484,7 @@ export class McpSettingsController {
       link: (key, serverName) => this.link(key, serverName),
       unlink: entryId => this.unlink(entryId),
       test: target => this.test(target),
+      testAll: () => this.testAll(),
       reconnect: entryId => this.reconnect(entryId),
       loadEntry: entryId => this.loadEntry(entryId),
       updateEntry: request => this.updateEntry(request),
@@ -452,6 +561,7 @@ export class McpSettingsController {
   }
 
   private setNotice(notice: McpNotice | undefined): void {
+    if (this.disposed) return
     if (this.noticeTimer !== undefined) {
       clearTimeout(this.noticeTimer)
       this.noticeTimer = undefined
@@ -463,7 +573,7 @@ export class McpSettingsController {
       }
       return { ...current, notice }
     })
-    if (notice !== undefined) {
+    if (notice !== undefined && !(notice.kind === 'tested-all' && notice.failed > 0)) {
       this.noticeTimer = setTimeout(() => {
         this.noticeTimer = undefined
         this.patch(current => {
@@ -473,6 +583,21 @@ export class McpSettingsController {
       }, 8000)
     }
   }
+
+  /** 开始新的刷新或测试时，丢弃上一次批量测试的汇总。 */
+  private clearTestAllNotice(): void {
+    if (this.store.getSnapshot().notice?.kind === 'tested-all') this.setNotice(undefined)
+  }
+}
+
+/** 把探测结果改写成另一行自己的目标标识。 */
+function resultForMember(result: TestConnectionResult, member: McpTestTarget): TestConnectionResult {
+  if (member.kind === 'dsh') {
+    const { key: _key, ...rest } = result
+    return { ...rest, target: 'dsh', entryId: member.entryId }
+  }
+  const { entryId: _entryId, key: _key, ...rest } = result
+  return { ...rest, target: 'source', key: member.key }
 }
 
 async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {

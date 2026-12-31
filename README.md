@@ -44,7 +44,8 @@ dsh plugin --profile desktop add dsh-mcp-link   # Web profile 用 --profile web
 - **来源导航**：系统 MCP 按来源显示为顶部标签页，点击应用名称切换，下方只展示当前来源的服务。
 - **已链接识别**：根据传输方式、命令参数或 URL 判断服务是否已经接入 DSH，并在列表中显示 `已链接`。
 - **测试连接**：对已接入或扫描到的 MCP 新开一次握手，显示耗时、协议版本、服务信息和工具数量；失败时显示原因和诊断信息。
-- **失败重连**：测试失败时弹框询问是否重连；重连原地重载 mcp-client，完成后自动再测试一次。
+- **一键测试全部**：点击 `已接入 DSH` 标题旁的 `测试全部 MCP`，并发测试当前页面所有可测试的 MCP（已接入、系统和项目）；已链接到同一服务的多行共用一次探测，逐行更新结果并汇总成功和失败数量。
+- **失败重连**：测试失败时弹框询问是否重连，批量测试时在已接入的 DSH 失败行内直接提供 `重连` 按钮；重连原地重载 mcp-client，完成后自动再测试一次。
 - **重连工具**：提供 `mcp_link_reconnect`，Agent 可以根据错误信息直接重连 MCP。
 - **一键接入**：把选中的配置写入当前 profile 的 `cordis.patch.yml`，由 DSH Loader 加载。
 - **项目 MCP**：从 DSH 左侧工作区列表多选工作区，扫描项目内的 `.mcp.json`、`.cursor/mcp.json`、`.vscode/mcp.json` 等文件；也支持添加自定义路径。
@@ -165,6 +166,8 @@ pnpm build
 ### 测试连接
 
 `已接入 DSH`、系统 MCP 和项目 MCP 的每一行都有 `测试连接` 按钮。
+
+`已接入 DSH` 标题旁的 `测试全部 MCP` 会测试当前页面中所有可测试的 MCP（已接入、系统和项目服务），不受搜索筛选影响；不可测试的行（配置不完整或传输方式不支持）会被跳过，源配置里已禁用的行仍会测试。已链接到同一个 DSH 条目的来源行与对应条目共用一次探测，测试按已接入、系统、项目的顺序最多同时进行 4 个，结果逐行更新。顶部汇总按实际探测的服务计数并显示更新的行数；系统来源标签页上的红色数字表示该来源的连接失败数。存在失败时，汇总会保留到手动关闭或开始下一次测试。批量测试不会逐条弹出重连确认框；已接入 DSH 的连接类失败行会直接显示 `重连` 按钮。批量测试进行中，行内操作以及新增、编辑、移除、刷新等会暂时禁用，结束后恢复。
 
 1. 点击后，Host 会按这条配置新开一个 stdio 子进程或 Streamable HTTP 会话，完成 `initialize` 握手；服务声明 tools 能力时再读取一次 `tools/list`。
 2. 成功时该行显示耗时、协商出的协议版本、服务名称和版本、工具数量；鼠标悬停在工具数量上可以看到部分工具名。
@@ -334,6 +337,7 @@ src/client/EntryEditor.tsx      新增与编辑表单
 src/client/JsonImportDialog.tsx JSON 导入弹窗
 src/client/import-json.ts       JSON 配置归一化
 src/client/WorkspaceSelect.tsx  工作区多选
+src/client/test-targets.ts      批量测试目标收集
 src/client/controller.ts        页面状态与接口调用
 src/client/styles.ts            页面样式
 tests/                          Node 单元测试
@@ -349,6 +353,7 @@ cordis.patch.yml                插件 bundle 的配置行
 - Links a server by appending an entry to the current profile's `cordis.patch.yml` through a YAML AST, so comments and untouched `!!js` scalars survive.
 - Scans project-level `.mcp.json`, `.cursor/mcp.json` and `.vscode/mcp.json` across the workspaces selected in DSH, and substitutes `${workspaceFolder}` and friends.
 - Tests a connection by opening a fresh stdio or Streamable HTTP handshake, then reports latency, negotiated protocol version, server info and tool count.
+- Tests every testable MCP on the page in one click through `Test all MCPs`, sharing one probe across linked rows and reporting per-row results plus a pass/fail summary; the search filter is ignored and incomplete or unsupported rows are skipped.
 - Reconnects a broken `@deepseek-ai/dsh-mcp-client` entry in place; the same operation is exposed to agents as the `mcp_link_reconnect` tool.
 - Keeps environment variables and request headers on the host: the browser only receives key names and whether a key looks secret.
 

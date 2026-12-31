@@ -1,0 +1,320 @@
+import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
+import { registerHooks } from 'node:module'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+// 客户端测试直接加载 TS 源码：Node 24 起支持类型擦除；
+// 这里把源码里的 .js 相对路径解析到对应的 .ts 文件。
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier.startsWith('.') && specifier.endsWith('.js') && context.parentURL?.endsWith('.ts')) {
+      const candidate = new URL(specifier.replace(/\.js$/u, '.ts'), context.parentURL)
+      if (existsSync(fileURLToPath(candidate))) return nextResolve(candidate.href, context)
+    }
+    return nextResolve(specifier, context)
+  },
+})
+
+const { McpSettingsController } = await import('../src/client/controller.ts')
+
+function dshEntry(entryId, serverName, transport, overrides = {}) {
+  return {
+    entryId,
+    serverName,
+    transport,
+    envKeys: [],
+    headerKeys: [],
+    enabled: true,
+    source: 'profile',
+    editable: true,
+    managed: true,
+    ...overrides,
+  }
+}
+
+function sourceServer(key, name, transport, overrides = {}) {
+  return {
+    key,
+    name,
+    transport,
+    envKeys: [],
+    secretEnvKeys: [],
+    headerKeys: [],
+    secretHeaderKeys: [],
+    suggestedName: name,
+    ...overrides,
+  }
+}
+
+function sourceGroup(sourceId, servers) {
+  return {
+    sourceId,
+    label: sourceId,
+    path: `/tmp/${sourceId}`,
+    scope: 'global',
+    servers,
+  }
+}
+
+function project(path, sources) {
+  return { path, name: path, sources }
+}
+
+function scanOf(overrides = {}) {
+  return {
+    ok: true,
+    generatedAt: new Date().toISOString(),
+    profile: {
+      name: 'desktop',
+      patchPath: '/tmp/patch.yml',
+      home: '/tmp/home',
+      cwd: '/tmp/cwd',
+      reload: 'live',
+    },
+    dsh: [],
+    system: [],
+    projects: [],
+    savedProjects: [],
+    warnings: [],
+    ...overrides,
+  }
+}
+
+function batchScan() {
+  return scanOf({
+    dsh: [
+      dshEntry('mcp-a', 'a', 'stdio', { command: 'node' }),
+      dshEntry('mcp-b', 'b', 'streamable-http', { url: 'http://127.0.0.1:1/mcp' }),
+      dshEntry('mcp-sse', 'sse', 'sse', { url: 'http://127.0.0.1:2/sse' }),
+    ],
+    system: [
+      sourceGroup('cursor', [
+        sourceServer('src-1', 'one', 'stdio', { command: 'node', linkedEntryId: 'mcp-a' }),
+        sourceServer('src-2', 'two', 'streamable-http', { url: 'http://127.0.0.1:3/mcp' }),
+      ]),
+    ],
+    projects: [
+      project('/tmp/project', [
+        sourceGroup('vscode-project', [
+          sourceServer('src-3', 'three', 'stdio', { command: 'node' }),
+          sourceServer('src-4', 'four', 'stdio', { command: 'node' }),
+        ]),
+      ]),
+    ],
+    savedProjects: ['/tmp/project'],
+  })
+}
+
+const workspaceSource = {
+  subscribe: () => () => {},
+  getSnapshot: () => ({ items: [], phase: 'ready', state: 'ready' }),
+}
+
+async function withController(scan, onTest, run) {
+  const originalFetch = globalThis.fetch
+  const requests = []
+  let active = 0
+  let maxActive = 0
+  globalThis.fetch = async (url, init = {}) => {
+    const path = String(url)
+    if (path === '/api/mcp-setting/scan') return Response.json(scan)
+    if (path !== '/api/mcp-setting/test') throw new Error(`unexpected request ${path}`)
+    const body = JSON.parse(init.body)
+    const key = body.entryId === undefined ? `source:${body.key}` : `dsh:${body.entryId}`
+    requests.push(key)
+    active++
+    maxActive = Math.max(maxActive, active)
+    try {
+      return await onTest(key, body)
+    } finally {
+      active--
+    }
+  }
+  const controller = new McpSettingsController(workspaceSource)
+  try {
+    await controller.refresh()
+    const injected = controller.inject()
+    const store = injected.hooks.mcpSettings
+    const snapshots = []
+    store.subscribe(() => { snapshots.push(store.getSnapshot()) })
+    await run({
+      controller,
+      injected,
+      store,
+      snapshots,
+      requests,
+      maxActive: () => maxActive,
+    })
+  } finally {
+    controller.dispose()
+    globalThis.fetch = originalFetch
+  }
+}
+
+test('test all probes grouped rows with bounded concurrency and reports summary', async () => {
+  const delays = {
+    'dsh:mcp-a': 20,
+    'dsh:mcp-b': 60,
+    'source:src-2': 30,
+    'source:src-3': 40,
+  }
+  await withController(batchScan(), async (key) => {
+    await new Promise(resolve => setTimeout(resolve, delays[key] ?? 10))
+    if (key === 'source:src-3') {
+      return Response.json({ ok: false, error: { code: 'boom', message: 'host error' } }, { status: 500 })
+    }
+    const connected = key !== 'source:src-2'
+    const dsh = key.startsWith('dsh:')
+    return Response.json({
+      ok: true,
+      target: dsh ? 'dsh' : 'source',
+      ...(dsh ? { entryId: key.slice(4) } : { key: key.slice(7) }),
+      serverName: key,
+      transport: 'stdio',
+      connected,
+      durationMs: 12,
+      checkedAt: new Date().toISOString(),
+      ...(connected ? {} : { error: { code: 'network', message: 'offline' } }),
+    })
+  }, async ({ injected, store, snapshots, requests, maxActive }) => {
+    const done = injected.testAll()
+    const running = store.getSnapshot()
+    assert.deepEqual(running.testAll, { total: 5, completed: 0 })
+    assert.equal(running.busy.includes('test-all'), true)
+    for (const key of ['dsh:mcp-a', 'dsh:mcp-b', 'source:src-1', 'source:src-2', 'source:src-3', 'source:src-4']) {
+      assert.equal(running.tests[key].phase, 'running')
+    }
+    assert.equal(running.tests['dsh:mcp-sse'], undefined)
+
+    await done
+    const final = store.getSnapshot()
+    assert.equal(maxActive(), 4)
+    assert.deepEqual(requests.slice(0, 4), ['dsh:mcp-a', 'dsh:mcp-b', 'source:src-2', 'source:src-3'])
+    assert.deepEqual(requests.slice(4), ['source:src-4'])
+    assert.equal(requests.includes('source:src-1'), false)
+    assert.equal(final.testAll, undefined)
+    assert.equal(final.busy.includes('test-all'), false)
+    assert.equal(final.tests['dsh:mcp-a'].phase, 'done')
+    assert.equal(final.tests['dsh:mcp-a'].result.connected, true)
+    assert.equal(final.tests['source:src-1'].phase, 'done')
+    assert.equal(final.tests['source:src-1'].result.connected, true)
+    assert.equal(final.tests['source:src-1'].result.target, 'source')
+    assert.equal(final.tests['source:src-1'].result.key, 'src-1')
+    assert.equal(final.tests['source:src-1'].result.entryId, undefined)
+    assert.equal(final.tests['source:src-2'].phase, 'done')
+    assert.equal(final.tests['source:src-2'].result.connected, false)
+    assert.equal(final.tests['source:src-3'].phase, 'error')
+    assert.equal(final.tests['source:src-4'].phase, 'done')
+    assert.deepEqual(final.notice, {
+      kind: 'tested-all',
+      connected: 3,
+      failed: 2,
+      rows: 6,
+      failedNames: ['two', 'three'],
+    })
+
+    const progress = []
+    for (const snapshot of snapshots) {
+      if (snapshot.testAll !== undefined && progress.at(-1) !== snapshot.testAll.completed) {
+        progress.push(snapshot.testAll.completed)
+      }
+    }
+    assert.deepEqual(progress, [0, 1, 2, 3, 4, 5])
+  })
+})
+
+test('test all shares one probe for linked rows, including an untestable DSH entry', async () => {
+  const scan = scanOf({
+    dsh: [
+      dshEntry('mcp-a', 'a', 'streamable-http', { url: 'http://127.0.0.1:1/mcp' }),
+      dshEntry('mcp-b', 'b', 'stdio', { command: 'node' }),
+      dshEntry('mcp-sse', 'sse', 'sse', { url: 'http://127.0.0.1:2/sse' }),
+    ],
+    system: [
+      sourceGroup('cursor', [
+        sourceServer('src-l1', 'linked-one', 'streamable-http', {
+          url: 'http://127.0.0.1:1/mcp',
+          linkedEntryId: 'mcp-a',
+        }),
+        sourceServer('src-l2', 'linked-two', 'streamable-http', {
+          url: 'http://127.0.0.1:1/mcp',
+          linkedEntryId: 'mcp-a',
+        }),
+        sourceServer('src-unlinked', 'unlinked', 'stdio', { command: 'node' }),
+        sourceServer('src-sse-linked', 'sse-one', 'stdio', {
+          command: 'node',
+          linkedEntryId: 'mcp-sse',
+        }),
+      ]),
+    ],
+    projects: [
+      project('/tmp/project', [
+        sourceGroup('vscode-project', [
+          sourceServer('src-b-linked', 'b-linked', 'stdio', { command: 'node', linkedEntryId: 'mcp-b' }),
+          sourceServer('src-sse-linked-2', 'sse-two', 'stdio', {
+            command: 'node',
+            linkedEntryId: 'mcp-sse',
+          }),
+        ]),
+      ]),
+    ],
+  })
+  await withController(scan, async (key) => {
+    await new Promise(resolve => setTimeout(resolve, 10))
+    const dsh = key.startsWith('dsh:')
+    return Response.json({
+      ok: true,
+      target: dsh ? 'dsh' : 'source',
+      ...(dsh ? { entryId: key.slice(4) } : { key: key.slice(7) }),
+      serverName: key,
+      transport: 'stdio',
+      connected: true,
+      durationMs: 10,
+      checkedAt: new Date().toISOString(),
+    })
+  }, async ({ injected, store, requests, maxActive }) => {
+    await injected.testAll()
+    const final = store.getSnapshot()
+    assert.equal(maxActive(), 4)
+    assert.deepEqual(requests, [
+      'dsh:mcp-a',
+      'dsh:mcp-b',
+      'source:src-unlinked',
+      'source:src-sse-linked',
+    ])
+    assert.equal(requests.includes('source:src-l1'), false)
+    assert.equal(requests.includes('source:src-l2'), false)
+    assert.equal(requests.includes('source:src-b-linked'), false)
+    assert.equal(requests.includes('source:src-sse-linked-2'), false)
+    for (const key of [
+      'dsh:mcp-a',
+      'dsh:mcp-b',
+      'source:src-l1',
+      'source:src-l2',
+      'source:src-unlinked',
+      'source:src-b-linked',
+      'source:src-sse-linked',
+      'source:src-sse-linked-2',
+    ]) {
+      assert.equal(final.tests[key].phase, 'done', key)
+      assert.equal(final.tests[key].result.connected, true, key)
+    }
+    assert.equal(final.tests['dsh:mcp-a'].result.target, 'dsh')
+    assert.equal(final.tests['dsh:mcp-a'].result.entryId, 'mcp-a')
+    assert.equal(final.tests['source:src-l1'].result.target, 'source')
+    assert.equal(final.tests['source:src-l1'].result.key, 'src-l1')
+    assert.equal(final.tests['source:src-l1'].result.entryId, undefined)
+    assert.equal(final.tests['source:src-l2'].result.key, 'src-l2')
+    assert.equal(final.tests['source:src-b-linked'].result.key, 'src-b-linked')
+    assert.equal(final.tests['source:src-sse-linked'].result.key, 'src-sse-linked')
+    assert.equal(final.tests['source:src-sse-linked-2'].result.key, 'src-sse-linked-2')
+    assert.deepEqual(final.notice, {
+      kind: 'tested-all',
+      connected: 4,
+      failed: 0,
+      rows: 8,
+      failedNames: [],
+    })
+  })
+})

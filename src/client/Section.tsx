@@ -1,13 +1,13 @@
 /** MCP 链接设置页。 */
-import { useEffect, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useState, type KeyboardEvent } from 'react'
 import { Button, Input, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale, InjectFace } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CreateEntryRequest, DshMcpEntry, EditableEntry, EntrySettings, McpSourceGroup, PublicMcpServer, TestConnectionResult, TestFailureCode } from '../protocol.js'
-import type { McpSettingsInjected, McpSnapshot, McpTestState, McpTestTarget, WorkspaceOption } from './controller.js'
-import { testKeyOf } from './controller.js'
+import type { McpSettingsInjected, McpSnapshot, McpTestState, WorkspaceOption } from './controller.js'
 import { EntryEditor } from './EntryEditor.js'
 import { JsonImportDialog } from './JsonImportDialog.js'
 import { NS } from './locales.js'
+import { collectTestGroups, isDshTestable, isSourceTestable, testKeyOf, type McpTestTarget } from './test-targets.js'
 import { WorkspaceSelect } from './WorkspaceSelect.js'
 
 /** 页面 props：运行时关闭设置、locale 文案、注入的数据与动作。 */
@@ -25,16 +25,17 @@ interface PendingReconnect {
 function ServerRow(props: {
   readonly server: PublicMcpServer
   readonly busy: boolean
+  readonly locked: boolean
   readonly testState: McpTestState | undefined
   readonly onLink: (server: PublicMcpServer) => void
   readonly onTest: (target: McpTestTarget) => void
   readonly t: McpSettingsSectionProps['t']
 }) {
-  const { server, busy, testState, onLink, onTest, t } = props
+  const { server, busy, locked, testState, onLink, onTest, t } = props
   const linked = server.linkedEntryId !== undefined
   const blocked = server.unsupported !== undefined || server.disabled === true
   const testing = testState?.phase === 'running'
-  const testable = server.unsupported === undefined && transportReady(server)
+  const testable = isSourceTestable(server)
   const tags = (
     <div className="dsh-mcp-row-title">
       <span className="dsh-mcp-name">{server.name}</span>
@@ -85,7 +86,7 @@ function ServerRow(props: {
         <Button
           size="sm"
           variant="outline"
-          disabled={testing || !testable}
+          disabled={testing || locked || !testable}
           title={testable
             ? t('testHint')
             : (server.unsupported ?? (server.disabled === true ? t('disabled') : t('testUnavailable')))}
@@ -97,7 +98,7 @@ function ServerRow(props: {
           <Button
             size="sm"
             variant="primary"
-            disabled={busy || blocked}
+            disabled={busy || blocked || locked}
             title={server.unsupported ?? (server.disabled === true ? t('disabled') : undefined)}
             onClick={() => { onLink(server) }}
           >
@@ -114,12 +115,13 @@ function SourceGroup(props: {
   readonly group: McpSourceGroup
   readonly filter: string
   readonly busy: readonly string[]
+  readonly locked: boolean
   readonly tests: Readonly<Record<string, McpTestState>>
   readonly onLink: (server: PublicMcpServer) => void
   readonly onTest: (target: McpTestTarget) => void
   readonly t: McpSettingsSectionProps['t']
 }) {
-  const { group, filter, busy, tests, onLink, onTest, t } = props
+  const { group, filter, busy, locked, tests, onLink, onTest, t } = props
   const servers = group.servers.filter(server => matches(server, filter))
   if (servers.length === 0 && group.error === undefined) return null
   return (
@@ -137,6 +139,7 @@ function SourceGroup(props: {
           key={server.key}
           server={server}
           busy={busy.includes(`link:${server.key}`)}
+          locked={locked}
           testState={tests[testKeyOf({ kind: 'source', key: server.key })]}
           onLink={onLink}
           onTest={onTest}
@@ -151,6 +154,7 @@ function SourceGroup(props: {
 function DshRow(props: {
   readonly entry: DshMcpEntry
   readonly busy: boolean
+  readonly locked: boolean
   readonly loading: boolean
   readonly testState: McpTestState | undefined
   readonly reconnectBusy: boolean
@@ -160,12 +164,12 @@ function DshRow(props: {
   readonly onReconnect: (entry: DshMcpEntry) => void
   readonly t: McpSettingsSectionProps['t']
 }) {
-  const { entry, busy, loading, testState, reconnectBusy, onEdit, onUnlink, onTest, onReconnect, t } = props
+  const { entry, busy, locked, loading, testState, reconnectBusy, onEdit, onUnlink, onTest, onReconnect, t } = props
   const source = entry.source === 'profile'
     ? t('fromProfile')
     : entry.source === 'home' ? t('fromHome') : t('fromBundle')
   const testing = testState?.phase === 'running'
-  const testable = entry.transport === 'stdio' || entry.transport === 'streamable-http'
+  const testable = isDshTestable(entry)
   return (
     <div className="dsh-mcp-row">
       <div className="dsh-mcp-row-main">
@@ -190,7 +194,7 @@ function DshRow(props: {
         <TestResultView
           state={testState}
           t={t}
-          onReconnect={entry.enabled ? () => { onReconnect(entry) } : undefined}
+          onReconnect={entry.enabled && !locked ? () => { onReconnect(entry) } : undefined}
           reconnectBusy={reconnectBusy}
         />
       </div>
@@ -198,7 +202,7 @@ function DshRow(props: {
         <Button
           size="sm"
           variant="outline"
-          disabled={testing || busy || !testable}
+          disabled={testing || busy || locked || !testable}
           title={testable ? t('testHint') : t('testUnavailable')}
           onClick={() => { onTest(entry) }}
         >
@@ -208,7 +212,7 @@ function DshRow(props: {
           <Button
             size="sm"
             variant="outline"
-            disabled={busy || loading}
+            disabled={busy || loading || locked}
             onClick={() => { onEdit(entry) }}
           >
             {loading ? t('loading') : t('edit')}
@@ -217,7 +221,7 @@ function DshRow(props: {
         <Button
           size="sm"
           variant="outline"
-          disabled={busy || loading || !entry.editable}
+          disabled={busy || loading || !entry.editable || locked}
           title={entry.editable ? undefined : t('notEditable')}
           onClick={() => { onUnlink(entry) }}
         >
@@ -240,12 +244,13 @@ const BLANK_ENTRY: EditableEntry = {
 function SourcePanel(props: {
   readonly group: McpSourceGroup
   readonly busy: readonly string[]
+  readonly locked: boolean
   readonly tests: Readonly<Record<string, McpTestState>>
   readonly onLink: (server: PublicMcpServer) => void
   readonly onTest: (target: McpTestTarget) => void
   readonly t: McpSettingsSectionProps['t']
 }) {
-  const { group, busy, tests, onLink, onTest, t } = props
+  const { group, busy, locked, tests, onLink, onTest, t } = props
   return (
     <div className="dsh-mcp-source-panel">
       <div className="dsh-mcp-source-panel-head">
@@ -258,6 +263,7 @@ function SourcePanel(props: {
           key={server.key}
           server={server}
           busy={busy.includes(`link:${server.key}`)}
+          locked={locked}
           testState={tests[testKeyOf({ kind: 'source', key: server.key })]}
           onLink={onLink}
           onTest={onTest}
@@ -276,10 +282,11 @@ function sourceKeyOf(group: McpSourceGroup): string {
 /** 页面主体。 */
 export function McpSettingsSection(props: McpSettingsSectionProps) {
   const {
-    t, useMcpSettings, refresh, clearNotice, link, unlink, test, reconnect, loadEntry, updateEntry, createEntry,
+    t, useMcpSettings, refresh, clearNotice, link, unlink, test, testAll, reconnect, loadEntry, updateEntry, createEntry,
     setProjectSelected, clearProjects, addProject,
   } = props
   const snapshot: McpSnapshot = useMcpSettings(value => value)
+  const testAllHelpId = useId()
   const [filter, setFilter] = useState('')
   const [pendingLink, setPendingLink] = useState<PublicMcpServer | null>(null)
   const [pendingName, setPendingName] = useState('')
@@ -342,6 +349,11 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
   )
   const linkedCount = [...data.system, ...data.projects.flatMap(project => project.sources)]
     .reduce((sum, group) => sum + group.servers.filter(server => server.linkedEntryId !== undefined).length, 0)
+  const testAllState = snapshot.testAll
+  const testableCount = collectTestGroups(data).length
+  const anyTestRunning = Object.values(tests).some(state => state.phase === 'running')
+  const batchLocked = testAllState !== undefined
+  const testAllBlocked = batchLocked || anyTestRunning || busy.length > 0
   const openLink = (server: PublicMcpServer) => {
     setPendingLink(server)
     setPendingName(server.suggestedName)
@@ -426,7 +438,12 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
       <Header t={t} snapshot={snapshot} onRefresh={refresh} />
       {notice !== undefined && (
         <div className="dsh-mcp-notice" data-kind={notice.kind}>
-          <span className="dsh-mcp-notice-text">{notice.text}</span>
+          <span
+            className="dsh-mcp-notice-text"
+            role={notice.kind === 'error' ? 'alert' : 'status'}
+          >
+            {notice.text}
+          </span>
           <Button size="sm" variant="ghost" onClick={clearNotice}>{t('close')}</Button>
         </div>
       )}
@@ -467,7 +484,34 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
         <div className="dsh-mcp-section-head">
           <h2 className="dsh-mcp-section-title">{t('dshSection')}</h2>
           <div className="dsh-mcp-section-actions">
-            <Button size="sm" variant="primary" onClick={() => { setAddMode('choose'); setAddOpen(true) }}>
+            {testAllState === undefined
+              ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={testAllBlocked || testableCount === 0}
+                  title={testableCount === 0
+                    ? t('testAllUnavailable')
+                    : testAllBlocked ? t('testAllBusy') : t('testAllHint')}
+                  aria-describedby={testAllHelpId}
+                  onClick={() => { void testAll() }}
+                >
+                  {t('testAll')}
+                </Button>
+              )
+              : (
+                <span className="dsh-mcp-test-all-progress" role="status" aria-live="polite">
+                  <span className="dsh-mcp-spinner" aria-hidden="true" />
+                  {t('testAllProgress', { done: testAllState.completed, total: testAllState.total })}
+                </span>
+              )}
+            <span id={testAllHelpId} className="dsh-mcp-sr-only">{t('testAllHint')}</span>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={batchLocked}
+              onClick={() => { setAddMode('choose'); setAddOpen(true) }}
+            >
               {t('addMcp')}
             </Button>
             <span className="dsh-mcp-section-count">{data.dsh.length} {t('servers')}</span>
@@ -484,6 +528,7 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
                   busy={busy.includes(`unlink:${entry.entryId}`)
                     || busy.includes(`update:${entry.entryId}`)
                     || busy.includes(`reconnect:${entry.entryId}`)}
+                  locked={batchLocked}
                   loading={editLoadingId === entry.entryId}
                   testState={tests[testKeyOf({ kind: 'dsh', entryId: entry.entryId })]}
                   reconnectBusy={busy.includes(`reconnect:${entry.entryId}`)}
@@ -510,6 +555,7 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
               <div className="dsh-mcp-source-tabs" role="tablist" aria-label={t('systemSection')}>
                 {systemGroups.map((item, index) => {
                   const selected = index === activeSourceIndex
+                  const failedCount = failedCountOf(item.servers, tests)
                   return (
                     <button
                       key={sourceKeyOf(item.group)}
@@ -526,6 +572,17 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
                     >
                       <span>{item.group.label}</span>
                       <span className="dsh-mcp-source-tab-count">{item.servers.length}</span>
+                      {failedCount > 0
+                        ? (
+                          <span
+                            className="dsh-mcp-source-tab-failed"
+                            title={t('testFailedCount', { count: failedCount })}
+                            aria-label={t('testFailedCount', { count: failedCount })}
+                          >
+                            {failedCount}
+                          </span>
+                        )
+                        : null}
                       {item.servers.some(server => server.linkedEntryId !== undefined)
                         ? <span className="dsh-mcp-source-tab-linked" role="img" aria-label={t('linked')} />
                         : null}
@@ -543,6 +600,7 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
                   <SourcePanel
                     group={{ ...activeSource.group, servers: activeSource.servers }}
                     busy={busy}
+                    locked={batchLocked}
                     tests={tests}
                     onLink={openLink}
                     onTest={runTest}
@@ -562,7 +620,7 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
         <WorkspaceSelect
           workspaces={snapshot.workspaces}
           state={snapshot.workspaceState}
-          busy={busy.includes('projects')}
+          busy={busy.includes('projects') || batchLocked}
           t={t}
           onToggle={(path, selected) => { void setProjectSelected(path, selected) }}
           onClear={() => { void clearProjects() }}
@@ -581,7 +639,7 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
                 <Button
                   size="sm"
                   variant="ghost"
-                  disabled={busy.includes('projects')}
+                  disabled={busy.includes('projects') || batchLocked}
                   onClick={() => { void setProjectSelected(project.path, false) }}
                 >
                   {t('deselectProject')}
@@ -598,6 +656,7 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
                         group={group}
                         filter={filtered}
                         busy={busy}
+                        locked={batchLocked}
                         tests={tests}
                         onLink={openLink}
                         onTest={runTest}
@@ -809,6 +868,17 @@ function TestResultView(props: {
         <Tag tone="danger">{t('testFailed')}</Tag>
         <span>{testReason(result.error?.code, t)}</span>
         {detail !== undefined && detail !== '' ? <span className="dsh-mcp-test-detail">{detail}</span> : null}
+        {onReconnect !== undefined && shouldOfferReconnect(result) && (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={reconnectBusy === true}
+            title={t('reconnectHint')}
+            onClick={onReconnect}
+          >
+            {reconnectBusy === true ? t('reconnecting') : t('reconnect')}
+          </Button>
+        )}
       </div>
     )
   }
@@ -896,12 +966,6 @@ function testReason(
   }
 }
 
-function transportReady(value: { readonly transport: string; readonly command?: string; readonly url?: string }): boolean {
-  if (value.transport === 'stdio') return value.command !== undefined
-  if (value.transport === 'streamable-http') return value.url !== undefined
-  return false
-}
-
 function Header(props: {
   readonly t: McpSettingsSectionProps['t']
   readonly snapshot: McpSnapshot
@@ -917,7 +981,7 @@ function Header(props: {
       <Button
         size="md"
         variant="outline"
-        disabled={snapshot.busy.includes('refresh')}
+        disabled={snapshot.busy.includes('refresh') || snapshot.testAll !== undefined}
         onClick={onRefresh}
       >
         {snapshot.busy.includes('refresh') ? t('refreshing') : t('refresh')}
@@ -945,10 +1009,33 @@ function matches(server: PublicMcpServer, filter: string): boolean {
   return haystack.includes(filter)
 }
 
+function failedCountOf(
+  servers: readonly PublicMcpServer[],
+  tests: Readonly<Record<string, McpTestState>>,
+): number {
+  let count = 0
+  for (const server of servers) {
+    const state = tests[testKeyOf({ kind: 'source', key: server.key })]
+    if (state === undefined || state.phase === 'running') continue
+    if (state.phase === 'error' || !state.result.connected) count++
+  }
+  return count
+}
+
+function formatFailedNames(
+  names: readonly string[],
+  t: McpSettingsSectionProps['t'],
+): string {
+  const shown = names.slice(0, 5)
+  const rest = names.length - shown.length
+  const text = shown.join(t('testAllListSeparator'))
+  return rest > 0 ? `${text} ${t('testAllMoreFailed', { count: rest })}` : text
+}
+
 function noticeOf(
   snapshot: McpSnapshot,
   t: McpSettingsSectionProps['t'],
-): { kind: 'success' | 'error'; text: string } | undefined {
+): { kind: 'success' | 'warning' | 'error'; text: string } | undefined {
   const notice = snapshot.notice
   if (notice === undefined) return undefined
   switch (notice.kind) {
@@ -969,6 +1056,30 @@ function noticeOf(
       }
     case 'reconnect-failed':
       return { kind: 'error', text: `${t('reconnectError')}: ${notice.message}` }
+    case 'tested-all': {
+      const names = formatFailedNames(notice.failedNames, t)
+      if (notice.failed === 0) {
+        return {
+          kind: 'success',
+          text: t('testAllDoneAllOk', { connected: notice.connected, rows: notice.rows }),
+        }
+      }
+      if (notice.connected === 0) {
+        return {
+          kind: 'error',
+          text: t('testAllDoneAllFailed', { failed: notice.failed, rows: notice.rows, names }),
+        }
+      }
+      return {
+        kind: 'warning',
+        text: t('testAllDone', {
+          connected: notice.connected,
+          failed: notice.failed,
+          rows: notice.rows,
+          names,
+        }),
+      }
+    }
     case 'error':
       return { kind: 'error', text: `${t('error')}: ${notice.message}` }
     default:

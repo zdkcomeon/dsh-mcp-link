@@ -182,6 +182,59 @@ test('uses only Connection-supported fetch methods', async () => {
   }
 })
 
+test('saves hidden MCP targets and returns them in scan', async () => {
+  const files = await fixtureFiles()
+  try {
+    const { routes, logs } = routeOf({ entries: () => [] }, files.profile)
+    const hiddenRoute = routes.get('/api/mcp-setting/hidden')
+    assert.ok(hiddenRoute)
+    assert.deepEqual(hiddenRoute.methods, ['POST'])
+    const response = await hiddenRoute.fetch(request({
+      hidden: ['source:abc', 'dsh:mcp-a', 'source:abc', ' ', 'source:xyz'],
+    }, '/api/mcp-setting/hidden'))
+    assert.equal(response.status, 200)
+    const payload = await response.json()
+    assert.deepEqual(payload, { ok: true, hidden: ['source:abc', 'dsh:mcp-a', 'source:xyz'] })
+    assert.ok(logs.some(line => line.startsWith('mcp_setting.hidden_saved: count=3')))
+
+    const scanRoute = routes.get('/api/mcp-setting/scan')
+    assert.ok(scanRoute)
+    const scanResponse = await scanRoute.fetch(new Request('http://localhost/api/mcp-setting/scan', { method: 'GET' }))
+    assert.equal(scanResponse.status, 200)
+    const scanPayload = await scanResponse.json()
+    assert.deepEqual(scanPayload.hidden, ['source:abc', 'dsh:mcp-a', 'source:xyz'])
+
+    const state = JSON.parse(await readFile(join(files.profile.home, 'mcp-setting', 'state.json'), 'utf8'))
+    assert.deepEqual(state.hidden, ['source:abc', 'dsh:mcp-a', 'source:xyz'])
+  } finally {
+    await rm(files.dir, { recursive: true, force: true })
+  }
+})
+
+test('rejects a hidden request with non-string entries', async () => {
+  const files = await fixtureFiles()
+  try {
+    const { routes } = routeOf({ entries: () => [] }, files.profile)
+    const hiddenRoute = routes.get('/api/mcp-setting/hidden')
+    assert.ok(hiddenRoute)
+    const response = await hiddenRoute.fetch(request({ hidden: ['source:abc', 42] }, '/api/mcp-setting/hidden'))
+    assert.equal(response.status, 400)
+    const payload = await response.json()
+    assert.equal(payload.ok, false)
+    assert.equal(payload.error.code, 'invalid-request')
+
+    const tooMany = await hiddenRoute.fetch(request({
+      hidden: Array.from({ length: 501 }, (_, index) => `source:${String(index)}`),
+    }, '/api/mcp-setting/hidden'))
+    assert.equal(tooMany.status, 400)
+    const tooManyPayload = await tooMany.json()
+    assert.equal(tooManyPayload.ok, false)
+    assert.equal(tooManyPayload.error.code, 'too-many-hidden')
+  } finally {
+    await rm(files.dir, { recursive: true, force: true })
+  }
+})
+
 test('creates and updates entries through POST /api/mcp-setting/entry', async () => {
   const files = await fixtureFiles()
   try {

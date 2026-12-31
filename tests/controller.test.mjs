@@ -76,6 +76,7 @@ function scanOf(overrides = {}) {
     system: [],
     projects: [],
     savedProjects: [],
+    hidden: [],
     warnings: [],
     ...overrides,
   }
@@ -114,11 +115,19 @@ const workspaceSource = {
 async function withController(scan, onTest, run) {
   const originalFetch = globalThis.fetch
   const requests = []
+  const hiddenRequests = []
+  const hiddenState = [...(scan.hidden ?? [])]
   let active = 0
   let maxActive = 0
   globalThis.fetch = async (url, init = {}) => {
     const path = String(url)
-    if (path === '/api/mcp-setting/scan') return Response.json(scan)
+    if (path === '/api/mcp-setting/scan') return Response.json({ ...scan, hidden: [...hiddenState] })
+    if (path === '/api/mcp-setting/hidden') {
+      const body = JSON.parse(init.body)
+      hiddenRequests.push([...body.hidden])
+      hiddenState.splice(0, hiddenState.length, ...body.hidden)
+      return Response.json({ ok: true, hidden: [...hiddenState] })
+    }
     if (path !== '/api/mcp-setting/test') throw new Error(`unexpected request ${path}`)
     const body = JSON.parse(init.body)
     const key = body.entryId === undefined ? `source:${body.key}` : `dsh:${body.entryId}`
@@ -144,6 +153,7 @@ async function withController(scan, onTest, run) {
       store,
       snapshots,
       requests,
+      hiddenRequests,
       maxActive: () => maxActive,
     })
   } finally {
@@ -316,5 +326,64 @@ test('test all shares one probe for linked rows, including an untestable DSH ent
       rows: 8,
       failedNames: [],
     })
+  })
+})
+
+test('hidden MCPs are skipped by test all and lose their row result', async () => {
+  await withController(batchScan(), async (key) => {
+    const dsh = key.startsWith('dsh:')
+    return Response.json({
+      ok: true,
+      target: dsh ? 'dsh' : 'source',
+      ...(dsh ? { entryId: key.slice(4) } : { key: key.slice(7) }),
+      serverName: key,
+      transport: 'stdio',
+      connected: true,
+      durationMs: 10,
+      checkedAt: new Date().toISOString(),
+    })
+  }, async ({ injected, store, requests, hiddenRequests }) => {
+    await injected.testAll()
+    assert.equal(store.getSnapshot().tests['source:src-2'].phase, 'done')
+    const firstBatch = requests.length
+
+    assert.equal(await injected.setHidden('source:src-2', true, 'two'), true)
+    let snapshot = store.getSnapshot()
+    assert.deepEqual(snapshot.data.hidden, ['source:src-2'])
+    assert.equal(snapshot.tests['source:src-2'], undefined)
+    assert.deepEqual(snapshot.notice, {
+      kind: 'target-hidden',
+      key: 'source:src-2',
+      hidden: true,
+      label: 'two',
+    })
+
+    const beforeHiddenTest = requests.length
+    assert.equal(await injected.test({ kind: 'source', key: 'src-2' }), undefined)
+    assert.equal(requests.length, beforeHiddenTest)
+
+    await injected.testAll()
+    snapshot = store.getSnapshot()
+    const secondBatch = requests.slice(firstBatch)
+    assert.equal(secondBatch.includes('source:src-2'), false)
+    assert.equal(secondBatch.length, 4)
+    assert.deepEqual(snapshot.notice, {
+      kind: 'tested-all',
+      connected: 4,
+      failed: 0,
+      rows: 5,
+      failedNames: [],
+    })
+
+    assert.equal(await injected.setHidden('source:src-2', false, 'two'), true)
+    snapshot = store.getSnapshot()
+    assert.deepEqual(snapshot.data.hidden, [])
+    assert.deepEqual(snapshot.notice, {
+      kind: 'target-hidden',
+      key: 'source:src-2',
+      hidden: false,
+      label: 'two',
+    })
+    assert.deepEqual(hiddenRequests, [['source:src-2'], []])
   })
 })

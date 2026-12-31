@@ -1,8 +1,8 @@
 /** MCP 链接设置页。 */
 import { useEffect, useId, useState, type KeyboardEvent } from 'react'
-import { Button, Input, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, Checkbox, Input, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale, InjectFace } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { CreateEntryRequest, DshMcpEntry, EditableEntry, EntrySettings, McpSourceGroup, PublicMcpServer, TestConnectionResult, TestFailureCode } from '../protocol.js'
+import type { CreateEntryRequest, DshMcpEntry, EditableEntry, EntrySettings, McpSourceGroup, PublicMcpServer, ScanResponse, TestConnectionResult, TestFailureCode } from '../protocol.js'
 import type { McpSettingsInjected, McpSnapshot, McpTestState, WorkspaceOption } from './controller.js'
 import { EntryEditor } from './EntryEditor.js'
 import { JsonImportDialog } from './JsonImportDialog.js'
@@ -25,13 +25,16 @@ interface PendingReconnect {
 function ServerRow(props: {
   readonly server: PublicMcpServer
   readonly busy: boolean
+  readonly hidden: boolean
   readonly locked: boolean
   readonly testState: McpTestState | undefined
   readonly onLink: (server: PublicMcpServer) => void
   readonly onTest: (target: McpTestTarget) => void
+  readonly onToggleHidden?: (() => void) | undefined
   readonly t: McpSettingsSectionProps['t']
 }) {
-  const { server, busy, locked, testState, onLink, onTest, t } = props
+  const { server, busy, hidden, locked, testState, onLink, onTest, onToggleHidden, t } = props
+  const hideHelpId = useId()
   const linked = server.linkedEntryId !== undefined
   const blocked = server.unsupported !== undefined || server.disabled === true
   const testing = testState?.phase === 'running'
@@ -45,10 +48,11 @@ function ServerRow(props: {
         ? <Tag tone="warning">{t('nameConflict')}</Tag>
         : null}
       {server.disabled === true ? <Tag tone="quiet">{t('disabled')}</Tag> : null}
+      {hidden ? <Tag tone="quiet">{t('hidden')}</Tag> : null}
     </div>
   )
   return (
-    <div className="dsh-mcp-row">
+    <div className="dsh-mcp-row" data-hidden={hidden || undefined}>
       <div className="dsh-mcp-row-main">
         {tags}
         <div className="dsh-mcp-row-meta">
@@ -80,16 +84,39 @@ function ServerRow(props: {
             {server.unsupported}
           </div>
         )}
-        <TestResultView state={testState} t={t} />
+        <TestResultView state={hidden ? undefined : testState} t={t} />
       </div>
       <div className="dsh-mcp-row-actions">
+        {onToggleHidden !== undefined && (
+          <>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="dsh-mcp-hide-toggle"
+              disabled={testing || busy || locked}
+              title={hidden ? t('unhideHint') : t('hideHint')}
+              aria-label={hidden
+                ? t('unhideTarget', { name: server.name })
+                : t('hideTarget', { name: server.name })}
+              aria-describedby={hideHelpId}
+              onClick={onToggleHidden}
+            >
+              {hidden ? t('unhide') : t('hide')}
+            </Button>
+            <span id={hideHelpId} className="dsh-mcp-sr-only">
+              {hidden ? t('unhideHint') : t('hideHint')}
+            </span>
+          </>
+        )}
         <Button
           size="sm"
           variant="outline"
-          disabled={testing || locked || !testable}
-          title={testable
-            ? t('testHint')
-            : (server.unsupported ?? (server.disabled === true ? t('disabled') : t('testUnavailable')))}
+          disabled={testing || locked || hidden || !testable}
+          title={hidden
+            ? t('hiddenNotTested')
+            : testable
+              ? t('testHint')
+              : (server.unsupported ?? (server.disabled === true ? t('disabled') : t('testUnavailable')))}
           onClick={() => { onTest({ kind: 'source', key: server.key }) }}
         >
           {testing ? t('testing') : t('testConnection')}
@@ -98,8 +125,10 @@ function ServerRow(props: {
           <Button
             size="sm"
             variant="primary"
-            disabled={busy || blocked || locked}
-            title={server.unsupported ?? (server.disabled === true ? t('disabled') : undefined)}
+            disabled={busy || blocked || locked || hidden}
+            title={hidden
+              ? t('hiddenActionHint')
+              : server.unsupported ?? (server.disabled === true ? t('disabled') : undefined)}
             onClick={() => { onLink(server) }}
           >
             {busy ? t('linking') : t('link')}
@@ -115,13 +144,15 @@ function SourceGroup(props: {
   readonly group: McpSourceGroup
   readonly filter: string
   readonly busy: readonly string[]
+  readonly hiddenKeys: ReadonlySet<string>
   readonly locked: boolean
   readonly tests: Readonly<Record<string, McpTestState>>
   readonly onLink: (server: PublicMcpServer) => void
   readonly onTest: (target: McpTestTarget) => void
+  readonly onToggleHidden?: ((server: PublicMcpServer) => void) | undefined
   readonly t: McpSettingsSectionProps['t']
 }) {
-  const { group, filter, busy, locked, tests, onLink, onTest, t } = props
+  const { group, filter, busy, hiddenKeys, locked, tests, onLink, onTest, onToggleHidden, t } = props
   const servers = group.servers.filter(server => matches(server, filter))
   if (servers.length === 0 && group.error === undefined) return null
   return (
@@ -139,10 +170,12 @@ function SourceGroup(props: {
           key={server.key}
           server={server}
           busy={busy.includes(`link:${server.key}`)}
+          hidden={hiddenKeys.has(testKeyOf({ kind: 'source', key: server.key }))}
           locked={locked}
           testState={tests[testKeyOf({ kind: 'source', key: server.key })]}
           onLink={onLink}
           onTest={onTest}
+          onToggleHidden={onToggleHidden === undefined ? undefined : () => { onToggleHidden(server) }}
           t={t}
         />
       ))}
@@ -154,6 +187,7 @@ function SourceGroup(props: {
 function DshRow(props: {
   readonly entry: DshMcpEntry
   readonly busy: boolean
+  readonly hidden: boolean
   readonly locked: boolean
   readonly loading: boolean
   readonly testState: McpTestState | undefined
@@ -162,16 +196,21 @@ function DshRow(props: {
   readonly onUnlink: (entry: DshMcpEntry) => void
   readonly onTest: (entry: DshMcpEntry) => void
   readonly onReconnect: (entry: DshMcpEntry) => void
+  readonly onToggleHidden?: (() => void) | undefined
   readonly t: McpSettingsSectionProps['t']
 }) {
-  const { entry, busy, locked, loading, testState, reconnectBusy, onEdit, onUnlink, onTest, onReconnect, t } = props
+  const {
+    entry, busy, hidden, locked, loading, testState, reconnectBusy, onEdit, onUnlink, onTest, onReconnect,
+    onToggleHidden, t,
+  } = props
+  const hideHelpId = useId()
   const source = entry.source === 'profile'
     ? t('fromProfile')
     : entry.source === 'home' ? t('fromHome') : t('fromBundle')
   const testing = testState?.phase === 'running'
   const testable = isDshTestable(entry)
   return (
-    <div className="dsh-mcp-row">
+    <div className="dsh-mcp-row" data-hidden={hidden || undefined}>
       <div className="dsh-mcp-row-main">
         <div className="dsh-mcp-row-title">
           <span className="dsh-mcp-name">{entry.serverName}</span>
@@ -179,6 +218,7 @@ function DshRow(props: {
           <Tag tone="info">{source}</Tag>
           {entry.managed ? <Tag tone="neutral">{t('managed')}</Tag> : null}
           {!entry.enabled ? <Tag tone="quiet">{t('disabled')}</Tag> : null}
+          {hidden ? <Tag tone="quiet">{t('hidden')}</Tag> : null}
         </div>
         <div className="dsh-mcp-row-meta">
           <span className="dsh-mcp-code">{entry.entryId}</span>
@@ -192,18 +232,39 @@ function DshRow(props: {
           {entry.headerKeys.length > 0 && <span>{t('headers')}: {entry.headerKeys.join(', ')}</span>}
         </div>
         <TestResultView
-          state={testState}
+          state={hidden ? undefined : testState}
           t={t}
-          onReconnect={entry.enabled && !locked ? () => { onReconnect(entry) } : undefined}
+          onReconnect={entry.enabled && !locked && !hidden ? () => { onReconnect(entry) } : undefined}
           reconnectBusy={reconnectBusy}
         />
       </div>
       <div className="dsh-mcp-row-actions">
+        {onToggleHidden !== undefined && (
+          <>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="dsh-mcp-hide-toggle"
+              disabled={testing || busy || locked}
+              title={hidden ? t('unhideHint') : t('hideHint')}
+              aria-label={hidden
+                ? t('unhideTarget', { name: entry.serverName })
+                : t('hideTarget', { name: entry.serverName })}
+              aria-describedby={hideHelpId}
+              onClick={onToggleHidden}
+            >
+              {hidden ? t('unhide') : t('hide')}
+            </Button>
+            <span id={hideHelpId} className="dsh-mcp-sr-only">
+              {hidden ? t('unhideHint') : t('hideHint')}
+            </span>
+          </>
+        )}
         <Button
           size="sm"
           variant="outline"
-          disabled={testing || busy || locked || !testable}
-          title={testable ? t('testHint') : t('testUnavailable')}
+          disabled={testing || busy || locked || hidden || !testable}
+          title={hidden ? t('hiddenNotTested') : testable ? t('testHint') : t('testUnavailable')}
           onClick={() => { onTest(entry) }}
         >
           {testing ? t('testing') : t('testConnection')}
@@ -212,7 +273,8 @@ function DshRow(props: {
           <Button
             size="sm"
             variant="outline"
-            disabled={busy || loading || locked}
+            disabled={busy || loading || locked || hidden}
+            title={hidden ? t('hiddenActionHint') : undefined}
             onClick={() => { onEdit(entry) }}
           >
             {loading ? t('loading') : t('edit')}
@@ -221,8 +283,8 @@ function DshRow(props: {
         <Button
           size="sm"
           variant="outline"
-          disabled={busy || loading || !entry.editable || locked}
-          title={entry.editable ? undefined : t('notEditable')}
+          disabled={busy || loading || !entry.editable || locked || hidden}
+          title={hidden ? t('hiddenActionHint') : entry.editable ? undefined : t('notEditable')}
           onClick={() => { onUnlink(entry) }}
         >
           {busy ? t('unlinking') : t('unlink')}
@@ -244,13 +306,15 @@ const BLANK_ENTRY: EditableEntry = {
 function SourcePanel(props: {
   readonly group: McpSourceGroup
   readonly busy: readonly string[]
+  readonly hiddenKeys: ReadonlySet<string>
   readonly locked: boolean
   readonly tests: Readonly<Record<string, McpTestState>>
   readonly onLink: (server: PublicMcpServer) => void
   readonly onTest: (target: McpTestTarget) => void
+  readonly onToggleHidden?: ((server: PublicMcpServer) => void) | undefined
   readonly t: McpSettingsSectionProps['t']
 }) {
-  const { group, busy, locked, tests, onLink, onTest, t } = props
+  const { group, busy, hiddenKeys, locked, tests, onLink, onTest, onToggleHidden, t } = props
   return (
     <div className="dsh-mcp-source-panel">
       <div className="dsh-mcp-source-panel-head">
@@ -263,10 +327,12 @@ function SourcePanel(props: {
           key={server.key}
           server={server}
           busy={busy.includes(`link:${server.key}`)}
+          hidden={hiddenKeys.has(testKeyOf({ kind: 'source', key: server.key }))}
           locked={locked}
           testState={tests[testKeyOf({ kind: 'source', key: server.key })]}
           onLink={onLink}
           onTest={onTest}
+          onToggleHidden={onToggleHidden === undefined ? undefined : () => { onToggleHidden(server) }}
           t={t}
         />
       ))}
@@ -282,7 +348,8 @@ function sourceKeyOf(group: McpSourceGroup): string {
 /** 页面主体。 */
 export function McpSettingsSection(props: McpSettingsSectionProps) {
   const {
-    t, useMcpSettings, refresh, clearNotice, link, unlink, test, testAll, reconnect, loadEntry, updateEntry, createEntry,
+    t, useMcpSettings, refresh, clearNotice, link, unlink, test, testAll, setHidden, reconnect, loadEntry, updateEntry,
+    createEntry,
     setProjectSelected, clearProjects, addProject,
   } = props
   const snapshot: McpSnapshot = useMcpSettings(value => value)
@@ -299,10 +366,15 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
   const [addOpen, setAddOpen] = useState(false)
   const [addMode, setAddMode] = useState<'choose' | 'json' | 'gui'>('choose')
   const [activeSourceKey, setActiveSourceKey] = useState<string | null>(null)
+  const [showHidden, setShowHidden] = useState(false)
   // 只在挂载时读取一次；不要把注入面函数的身份放进依赖，否则父级重建注入面时会反复触发刷新。
   useEffect(() => { refresh() }, [])
 
   const data = snapshot.data
+  const hiddenRowCount = countHiddenRows(data)
+  useEffect(() => {
+    if (hiddenRowCount === 0 && showHidden) setShowHidden(false)
+  }, [hiddenRowCount, showHidden])
   const busy = snapshot.busy
   const tests = snapshot.tests
   const filtered = filter.trim().toLowerCase()
@@ -342,18 +414,42 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
   }
   if (data === undefined) return null
 
-  const systemCount = data.system.reduce((sum, group) => sum + group.servers.length, 0)
+  const hiddenSet = new Set(data.hidden ?? [])
+  const hideAvailable = data.hidden !== undefined
+  const visibleDsh = data.dsh.filter(entry => showHidden || !isDshHidden(entry, hiddenSet))
+  const systemCount = data.system.reduce(
+    (sum, group) => sum + group.servers.filter(server => showHidden || !isSourceHidden(server, hiddenSet)).length,
+    0,
+  )
   const projectCount = data.projects.reduce(
-    (sum, project) => sum + project.sources.reduce((inner, group) => inner + group.servers.length, 0),
+    (sum, project) => sum + project.sources.reduce(
+      (inner, group) => inner + group.servers.filter(server => showHidden || !isSourceHidden(server, hiddenSet)).length,
+      0,
+    ),
     0,
   )
   const linkedCount = [...data.system, ...data.projects.flatMap(project => project.sources)]
-    .reduce((sum, group) => sum + group.servers.filter(server => server.linkedEntryId !== undefined).length, 0)
+    .reduce((sum, group) => sum + group.servers.filter(
+      server => (showHidden || !isSourceHidden(server, hiddenSet)) && server.linkedEntryId !== undefined,
+    ).length, 0)
   const testAllState = snapshot.testAll
-  const testableCount = collectTestGroups(data).length
+  const testableCount = collectTestGroups(data, hiddenSet).length
   const anyTestRunning = Object.values(tests).some(state => state.phase === 'running')
   const batchLocked = testAllState !== undefined
+  const interactionLocked = batchLocked || busy.length > 0
   const testAllBlocked = batchLocked || anyTestRunning || busy.length > 0
+  const toggleSourceHidden = hideAvailable
+    ? (server: PublicMcpServer) => {
+      const key = testKeyOf({ kind: 'source', key: server.key })
+      void setHidden(key, !hiddenSet.has(key), server.name)
+    }
+    : undefined
+  const toggleDshHidden = hideAvailable
+    ? (entry: DshMcpEntry) => {
+      const key = testKeyOf({ kind: 'dsh', entryId: entry.entryId })
+      void setHidden(key, !hiddenSet.has(key), entry.serverName)
+    }
+    : undefined
   const openLink = (server: PublicMcpServer) => {
     setPendingLink(server)
     setPendingName(server.suggestedName)
@@ -411,10 +507,29 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
     return ok
   }
   const notice = noticeOf(snapshot, t)
+  const hiddenNotice = snapshot.notice?.kind === 'target-hidden' ? snapshot.notice : undefined
   const reconnectBusy = pendingReconnect !== null && busy.includes(`reconnect:${pendingReconnect.entry.entryId}`)
   const systemGroups = data.system
-    .map(group => ({ group, servers: group.servers.filter(server => matches(server, filtered)) }))
+    .map(group => ({
+      group,
+      servers: group.servers.filter(server => (showHidden || !isSourceHidden(server, hiddenSet)) && matches(server, filtered)),
+    }))
     .filter(item => item.servers.length > 0 || (filtered === '' && item.group.error !== undefined))
+  const allSystemHidden = !showHidden && systemCount === 0 && data.system.some(group => group.servers.length > 0)
+  const projectViews = data.projects.map(project => {
+    const sources = project.sources.map(group => ({
+      ...group,
+      servers: group.servers.filter(server => showHidden || !isSourceHidden(server, hiddenSet)),
+    }))
+    const hiddenCount = project.sources.reduce(
+      (sum, group) => sum + group.servers.filter(server => isSourceHidden(server, hiddenSet)).length,
+      0,
+    )
+    const hasVisibleGroup = sources.some(
+      group => group.error !== undefined || group.servers.some(server => matches(server, filtered)),
+    )
+    return { project, sources, hiddenCount, hasVisibleGroup }
+  })
   const foundSourceIndex = activeSourceKey === null
     ? 0
     : systemGroups.findIndex(item => sourceKeyOf(item.group) === activeSourceKey)
@@ -437,13 +552,26 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
     <section className="dsh-mcp-page" aria-label={t('nav')}>
       <Header t={t} snapshot={snapshot} onRefresh={refresh} />
       {notice !== undefined && (
-        <div className="dsh-mcp-notice" data-kind={notice.kind}>
+        <div
+          className="dsh-mcp-notice"
+          data-kind={notice.kind}
+          data-notice={snapshot.notice?.kind ?? undefined}
+        >
           <span
             className="dsh-mcp-notice-text"
             role={notice.kind === 'error' ? 'alert' : 'status'}
           >
             {notice.text}
           </span>
+          {hiddenNotice?.hidden === true && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => { void setHidden(hiddenNotice.key, false, hiddenNotice.label) }}
+            >
+              {t('undo')}
+            </Button>
+          )}
           <Button size="sm" variant="ghost" onClick={clearNotice}>{t('close')}</Button>
         </div>
       )}
@@ -455,7 +583,7 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
         </div>
       )}
       <div className="dsh-mcp-stats">
-        <span className="dsh-mcp-stat"><strong>{data.dsh.length}</strong>{t('dshSection')}</span>
+        <span className="dsh-mcp-stat"><strong>{visibleDsh.length}</strong>{t('dshSection')}</span>
         <span className="dsh-mcp-stat"><strong>{systemCount}</strong>{t('systemSection')}</span>
         <span className="dsh-mcp-stat"><strong>{projectCount}</strong>{t('projectSection')}</span>
         <span className="dsh-mcp-stat"><strong>{linkedCount}</strong>{t('linkedCount')}</span>
@@ -478,7 +606,19 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
           onChange={event => { setFilter(event.currentTarget.value) }}
           aria-label={t('searchPlaceholder')}
         />
+        {hiddenRowCount > 0 && (
+          <Checkbox
+            checked={showHidden}
+            onChange={setShowHidden}
+            disabled={interactionLocked}
+            label={t('showHidden', { count: hiddenRowCount })}
+            title={t('showHiddenHint')}
+          />
+        )}
       </div>
+      {showHidden && hiddenRowCount > 0 && (
+        <div className="dsh-mcp-hint">{t('showHiddenActiveHint')}</div>
+      )}
 
       <section className="dsh-mcp-section">
         <div className="dsh-mcp-section-head">
@@ -509,26 +649,31 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
             <Button
               size="sm"
               variant="primary"
-              disabled={batchLocked}
+              disabled={interactionLocked}
               onClick={() => { setAddMode('choose'); setAddOpen(true) }}
             >
               {t('addMcp')}
             </Button>
-            <span className="dsh-mcp-section-count">{data.dsh.length} {t('servers')}</span>
+            <span className="dsh-mcp-section-count">{visibleDsh.length} {t('servers')}</span>
           </div>
         </div>
-        {data.dsh.length === 0
-          ? <div className="dsh-mcp-empty">{t('dshEmpty')}</div>
+        {visibleDsh.length === 0
+          ? (
+            <div className="dsh-mcp-empty">
+              {data.dsh.length > 0 && !showHidden ? t('dshAllHidden') : t('dshEmpty')}
+            </div>
+          )
           : (
             <div className="dsh-mcp-card">
-              {data.dsh.map(entry => (
+              {visibleDsh.map(entry => (
                 <DshRow
                   key={entry.entryId}
                   entry={entry}
                   busy={busy.includes(`unlink:${entry.entryId}`)
                     || busy.includes(`update:${entry.entryId}`)
                     || busy.includes(`reconnect:${entry.entryId}`)}
-                  locked={batchLocked}
+                  hidden={isDshHidden(entry, hiddenSet)}
+                  locked={interactionLocked}
                   loading={editLoadingId === entry.entryId}
                   testState={tests[testKeyOf({ kind: 'dsh', entryId: entry.entryId })]}
                   reconnectBusy={busy.includes(`reconnect:${entry.entryId}`)}
@@ -536,6 +681,7 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
                   onUnlink={setPendingUnlink}
                   onTest={entryToTest => { void runDshTest(entryToTest) }}
                   onReconnect={runReconnect}
+                  onToggleHidden={toggleDshHidden === undefined ? undefined : () => { toggleDshHidden(entry) }}
                   t={t}
                 />
               ))}
@@ -549,7 +695,13 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
           <span className="dsh-mcp-section-count">{systemCount} {t('servers')}</span>
         </div>
         {systemGroups.length === 0
-          ? <div className="dsh-mcp-empty">{filtered === '' ? t('systemEmpty') : t('noMatches')}</div>
+          ? (
+            <div className="dsh-mcp-empty">
+              {filtered !== ''
+                ? t('noMatches')
+                : allSystemHidden ? t('systemAllHidden') : t('systemEmpty')}
+            </div>
+          )
           : (
             <div className="dsh-mcp-source-browser">
               <div className="dsh-mcp-source-tabs" role="tablist" aria-label={t('systemSection')}>
@@ -600,10 +752,12 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
                   <SourcePanel
                     group={{ ...activeSource.group, servers: activeSource.servers }}
                     busy={busy}
-                    locked={batchLocked}
+                    hiddenKeys={hiddenSet}
+                    locked={interactionLocked}
                     tests={tests}
                     onLink={openLink}
                     onTest={runTest}
+                    onToggleHidden={toggleSourceHidden}
                     t={t}
                   />
                 </div>
@@ -620,7 +774,7 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
         <WorkspaceSelect
           workspaces={snapshot.workspaces}
           state={snapshot.workspaceState}
-          busy={busy.includes('projects') || batchLocked}
+          busy={busy.includes('projects') || interactionLocked}
           t={t}
           onToggle={(path, selected) => { void setProjectSelected(path, selected) }}
           onClear={() => { void clearProjects() }}
@@ -629,37 +783,47 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
         <div className="dsh-mcp-hint">{t('projectHint')}</div>
         {data.projects.length === 0
           ? <div className="dsh-mcp-empty">{t('projectEmpty')}</div>
-          : data.projects.map(project => (
-            <div className="dsh-mcp-project-block" key={project.path}>
+          : projectViews.map(view => (
+            <div className="dsh-mcp-project-block" key={view.project.path}>
               <div className="dsh-mcp-project-head">
                 <div className="dsh-mcp-project-title">
-                  <span className="dsh-mcp-project-name">{workspaceTitle(project.path, snapshot.workspaces) ?? project.name}</span>
-                  <span className="dsh-mcp-source-path" title={project.path}>{project.path}</span>
+                  <span className="dsh-mcp-project-name">
+                    {workspaceTitle(view.project.path, snapshot.workspaces) ?? view.project.name}
+                  </span>
+                  <span className="dsh-mcp-source-path" title={view.project.path}>{view.project.path}</span>
                 </div>
                 <Button
                   size="sm"
                   variant="ghost"
-                  disabled={busy.includes('projects') || batchLocked}
-                  onClick={() => { void setProjectSelected(project.path, false) }}
+                  disabled={busy.includes('projects') || interactionLocked}
+                  onClick={() => { void setProjectSelected(view.project.path, false) }}
                 >
                   {t('deselectProject')}
                 </Button>
               </div>
-              {project.error !== undefined && <div className="dsh-mcp-warning">{project.error}</div>}
-              {project.sources.length === 0 && project.error === undefined
-                ? <div className="dsh-mcp-empty">{t('projectNoMcp')}</div>
+              {view.project.error !== undefined && <div className="dsh-mcp-warning">{view.project.error}</div>}
+              {!view.hasVisibleGroup && view.project.error === undefined
+                ? (
+                  <div className="dsh-mcp-empty">
+                    {filtered !== ''
+                      ? t('noMatches')
+                      : view.hiddenCount > 0 && !showHidden ? t('projectAllHidden') : t('projectNoMcp')}
+                  </div>
+                )
                 : (
                   <div className="dsh-mcp-card">
-                    {project.sources.map(group => (
+                    {view.sources.map(group => (
                       <SourceGroup
                         key={group.sourceId + group.path}
                         group={group}
                         filter={filtered}
                         busy={busy}
-                        locked={batchLocked}
+                        hiddenKeys={hiddenSet}
+                        locked={interactionLocked}
                         tests={tests}
                         onLink={openLink}
                         onTest={runTest}
+                        onToggleHidden={toggleSourceHidden}
                         t={t}
                       />
                     ))}
@@ -981,7 +1145,7 @@ function Header(props: {
       <Button
         size="md"
         variant="outline"
-        disabled={snapshot.busy.includes('refresh') || snapshot.testAll !== undefined}
+        disabled={snapshot.busy.length > 0 || snapshot.testAll !== undefined}
         onClick={onRefresh}
       >
         {snapshot.busy.includes('refresh') ? t('refreshing') : t('refresh')}
@@ -1007,6 +1171,29 @@ function matches(server: PublicMcpServer, filter: string): boolean {
     ...server.headerKeys,
   ].join('\n').toLowerCase()
   return haystack.includes(filter)
+}
+
+function isDshHidden(entry: DshMcpEntry, hidden: ReadonlySet<string>): boolean {
+  return hidden.has(testKeyOf({ kind: 'dsh', entryId: entry.entryId }))
+}
+
+function isSourceHidden(server: PublicMcpServer, hidden: ReadonlySet<string>): boolean {
+  return hidden.has(testKeyOf({ kind: 'source', key: server.key }))
+}
+
+function countHiddenRows(data: ScanResponse | undefined): number {
+  if (data === undefined) return 0
+  const hidden = new Set(data.hidden ?? [])
+  let count = data.dsh.filter(entry => isDshHidden(entry, hidden)).length
+  for (const group of data.system) {
+    count += group.servers.filter(server => isSourceHidden(server, hidden)).length
+  }
+  for (const project of data.projects) {
+    for (const group of project.sources) {
+      count += group.servers.filter(server => isSourceHidden(server, hidden)).length
+    }
+  }
+  return count
 }
 
 function failedCountOf(
@@ -1078,6 +1265,13 @@ function noticeOf(
           rows: notice.rows,
           names,
         }),
+      }
+    }
+    case 'target-hidden': {
+      const name = notice.label ?? notice.key
+      return {
+        kind: 'success',
+        text: notice.hidden ? t('hiddenNotice', { name }) : t('unhiddenNotice', { name }),
       }
     }
     case 'error':

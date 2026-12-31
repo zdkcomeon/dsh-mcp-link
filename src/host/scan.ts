@@ -169,6 +169,7 @@ export async function scanAll(input: ScanInput): Promise<ScanResult> {
     system,
     projects: projectScans,
     savedProjects: projectPaths.map(project => project.path),
+    hidden: [],
     warnings,
   }
   return { response, rawByKey, patchIds }

@@ -164,6 +164,79 @@ test('groups linked rows with their DSH entry or by linked entry id', () => {
   ])
 })
 
+test('skips hidden rows and re-groups visible linked rows whose DSH entry is hidden', () => {
+  const data = {
+    dsh: [
+      dshEntry('mcp-idea', 'streamable-http'),
+      dshEntry('mcp-b', 'stdio'),
+    ],
+    system: [
+      group('cursor', [
+        sourceServer('src-idea-linked', 'streamable-http', {
+          url: 'http://127.0.0.1:1/mcp',
+          linkedEntryId: 'mcp-idea',
+        }),
+        sourceServer('src-hidden', 'stdio', { command: 'node' }),
+        sourceServer('src-b-linked', 'stdio', { command: 'node', linkedEntryId: 'mcp-b' }),
+      ]),
+    ],
+    projects: [
+      project('/workspace/app', [
+        group('vscode-project', [
+          sourceServer('project-idea-linked', 'streamable-http', {
+            url: 'http://127.0.0.1:1/mcp',
+            linkedEntryId: 'mcp-idea',
+          }),
+          sourceServer('project-hidden', 'stdio', { command: 'node' }),
+        ]),
+      ]),
+    ],
+  }
+
+  assert.deepEqual(
+    collectTestGroups(data, new Set(['dsh:mcp-idea', 'source:src-hidden', 'source:project-hidden'])),
+    [
+      testGroup(
+        dshTarget('mcp-b'),
+        [dshTarget('mcp-b'), sourceTarget('src-b-linked')],
+        'mcp-b',
+      ),
+      testGroup(
+        sourceTarget('src-idea-linked'),
+        [sourceTarget('src-idea-linked'), sourceTarget('project-idea-linked')],
+        'src-idea-linked',
+      ),
+    ],
+  )
+
+  assert.deepEqual(
+    collectTestGroups(data, new Set(['source:src-b-linked'])),
+    [
+      testGroup(
+        dshTarget('mcp-idea'),
+        [dshTarget('mcp-idea'), sourceTarget('src-idea-linked'), sourceTarget('project-idea-linked')],
+        'mcp-idea',
+      ),
+      testGroup(dshTarget('mcp-b'), [dshTarget('mcp-b')], 'mcp-b'),
+      testGroup(sourceTarget('src-hidden'), [sourceTarget('src-hidden')], 'src-hidden'),
+      testGroup(sourceTarget('project-hidden'), [sourceTarget('project-hidden')], 'project-hidden'),
+    ],
+  )
+
+  assert.deepEqual(
+    collectTestGroups(data, new Set([
+      'dsh:mcp-idea',
+      'dsh:mcp-b',
+      'source:src-idea-linked',
+      'source:src-hidden',
+      'source:src-b-linked',
+      'source:project-idea-linked',
+      'source:project-hidden',
+    ])),
+    [],
+  )
+})
+
 test('matches row test buttons for DSH and source transport readiness', () => {
   assert.equal(isDshTestable({ transport: 'stdio' }), true)
   assert.equal(isDshTestable({ transport: 'streamable-http' }), true)

@@ -28,7 +28,7 @@ import {
   type ProfilePatch,
 } from './patch.js'
 import { scanAll, sameConnection, validateProjectPath, type LoaderLike, type ProfileLike } from './scan.js'
-import { readProjects, writeProjects } from './state.js'
+import { readProjects, writeHidden, writeProjects } from './state.js'
 import type { PatchRow, RawMcpServer } from './types.js'
 import { asString, asStringArray, asStringRecord, delay, isRecord, looksSecret, sanitizeServerName, uniqueEntryId, uniqueName } from './util.js'
 
@@ -490,6 +490,31 @@ async function saveProjectPathsUnlocked(
     if (!normalized.includes(result.path)) normalized.push(result.path)
   }
   await writeProjects(context.profile.home, normalized)
+  return normalized
+}
+
+/** 保存用户隐藏的 MCP 目标。 */
+export function saveHiddenTargets(
+  context: Pick<ActionContext, 'profile'>,
+  hidden: readonly string[],
+): Promise<string[]> {
+  return withActionLock(() => saveHiddenTargetsUnlocked(context, hidden))
+}
+
+async function saveHiddenTargetsUnlocked(
+  context: Pick<ActionContext, 'profile'>,
+  hidden: readonly string[],
+): Promise<string[]> {
+  if (hidden.length > 500) {
+    throw new ActionError(400, 'too-many-hidden', '最多保存 500 个隐藏的 MCP')
+  }
+  const normalized: string[] = []
+  for (const item of hidden) {
+    const target = item.trim()
+    if (target === '' || target.length > 256 || normalized.includes(target)) continue
+    normalized.push(target)
+  }
+  await writeHidden(context.profile.home, normalized)
   return normalized
 }
 

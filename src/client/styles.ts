@@ -181,6 +181,7 @@ export const STYLE_TEXT = `
   border-top: 0.5px solid var(--dsw-alias-border-l2);
 }
 .dsh-mcp-row:first-of-type { border-top: none; }
+.dsh-mcp-row[data-hidden] { background: color-mix(in srgb, var(--dsw-alias-bg-skeleton) 45%, transparent); }
 .dsh-mcp-row-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .dsh-mcp-row-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .dsh-mcp-name { font-weight: 500; font-size: 13px; overflow-wrap: anywhere; }
@@ -192,6 +193,7 @@ export const STYLE_TEXT = `
   font-size: 12px;
 }
 .dsh-mcp-row-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.dsh-mcp-hide-toggle { min-width: 72px; }
 .dsh-mcp-test {
   display: flex;
   flex-wrap: wrap;
@@ -248,6 +250,7 @@ export const STYLE_TEXT = `
 .dsh-mcp-notice[data-kind='error'] { color: var(--dsw-alias-state-error-primary); border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 35%, transparent); }
 .dsh-mcp-notice[data-kind='warning'] { color: var(--dsw-alias-state-warn-primary); border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 35%, transparent); }
 .dsh-mcp-notice[data-kind='success'] { color: var(--dsw-alias-state-success-primary); border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 35%, transparent); }
+.dsh-mcp-notice[data-notice='target-hidden'] { position: sticky; top: 8px; z-index: 2; }
 .dsh-mcp-notice-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .dsh-mcp-project-block { display: flex; flex-direction: column; gap: 8px; }
 .dsh-mcp-project-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

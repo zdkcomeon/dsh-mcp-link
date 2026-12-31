@@ -6,6 +6,8 @@ import type {
   EditableEntry,
   EntryDetailResponse,
   ErrorResponse,
+  HiddenTargetsRequest,
+  HiddenTargetsResponse,
   LinkRequest,
   LinkResponse,
   ProjectsRequest,
@@ -41,6 +43,7 @@ export type McpNotice =
     readonly rows: number
     readonly failedNames: readonly string[]
   }
+  | { readonly kind: 'target-hidden'; readonly key: string; readonly hidden: boolean; readonly label?: string }
   | { readonly kind: 'error'; readonly message: string }
 
 /** 下拉列表中的一项工作区或自定义项目。 */
@@ -96,6 +99,8 @@ export interface McpSettingsInjected {
   test: (target: McpTestTarget) => Promise<TestConnectionResult | undefined>
   /** 测试当前页面所有可测试的 MCP，逐行更新结果并汇总。 */
   testAll: () => Promise<void>
+  /** 隐藏或恢复一个 MCP 目标；隐藏的行不再展示，也不参与测试。 */
+  setHidden: (key: string, hidden: boolean, label?: string) => Promise<boolean>
   /** 重新加载一条已接入 MCP 的 mcp-client 条目。 */
   reconnect: (entryId: string) => Promise<boolean>
   /** 读取一条已接入 MCP 的可编辑配置。 */
@@ -231,8 +236,60 @@ export class McpSettingsController {
     const snapshot = this.store.getSnapshot()
     if (snapshot.busy.includes(TEST_ALL_BUSY)) return undefined
     if (snapshot.tests[key]?.phase === 'running') return undefined
+    if (snapshot.data?.hidden?.includes(key) === true) return undefined
     if (snapshot.notice?.kind === 'tested-all') this.setNotice(undefined)
     return this.launchTest(target, key)
+  }
+
+  /** 隐藏或恢复一个 MCP 目标；隐藏时同时丢弃这一行之前的测试结果。 */
+  async setHidden(key: string, hidden: boolean, label?: string): Promise<boolean> {
+    const busyKey = 'hidden'
+    const before = this.store.getSnapshot()
+    if (before.busy.length > 0 || before.tests[key]?.phase === 'running') return false
+    this.clearTestAllNotice()
+    this.patch(current => ({ ...current, busy: addBusy(current.busy, busyKey) }))
+    let succeeded = false
+    try {
+      const current = this.store.getSnapshot()
+      if (current.data === undefined) return false
+      const existing = current.data.hidden ?? []
+      const next = hidden
+        ? (existing.includes(key) ? existing : [...existing, key])
+        : existing.filter(item => item !== key)
+      const body: HiddenTargetsRequest = { hidden: next }
+      const result = await apiRequest<HiddenTargetsResponse>('/hidden', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      })
+      this.patch(current => {
+        if (current.data === undefined) return current
+        if (!hidden) {
+          return { ...current, data: { ...current.data, hidden: result.hidden } }
+        }
+        const tests = { ...current.tests }
+        delete tests[key]
+        return {
+          ...current,
+          data: { ...current.data, hidden: result.hidden },
+          tests,
+        }
+      })
+      succeeded = true
+      return true
+    } catch (error) {
+      this.setNotice({ kind: 'error', message: messageOf(error) })
+      return false
+    } finally {
+      this.patch(current => ({ ...current, busy: removeBusy(current.busy, busyKey) }))
+      if (succeeded) {
+        this.setNotice({
+          kind: 'target-hidden',
+          key,
+          hidden,
+          ...(label === undefined ? {} : { label }),
+        })
+      }
+    }
   }
 
   /** 一键测试当前页面所有可测试的 MCP，逐个更新行内结果，结束后给出汇总提示。 */
@@ -240,7 +297,7 @@ export class McpSettingsController {
     const snapshot = this.store.getSnapshot()
     if (snapshot.busy.length > 0) return
     if (snapshot.data === undefined) return
-    const groups = collectTestGroups(snapshot.data)
+    const groups = collectTestGroups(snapshot.data, new Set(snapshot.data.hidden))
     if (groups.length === 0) return
     const total = groups.length
     const rows = groups.reduce((sum, group) => sum + group.members.length, 0)
@@ -485,6 +542,7 @@ export class McpSettingsController {
       unlink: entryId => this.unlink(entryId),
       test: target => this.test(target),
       testAll: () => this.testAll(),
+      setHidden: (key, hidden, label) => this.setHidden(key, hidden, label),
       reconnect: entryId => this.reconnect(entryId),
       loadEntry: entryId => this.loadEntry(entryId),
       updateEntry: request => this.updateEntry(request),

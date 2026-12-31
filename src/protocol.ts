@@ -171,6 +171,8 @@ export interface ScanResponse {
   readonly system: readonly McpSourceGroup[]
   readonly projects: readonly ProjectScan[]
   readonly savedProjects: readonly string[]
+  /** 被用户隐藏的目标 key；格式与测试状态键一致，隐藏的行不展示也不参与测试。 */
+  readonly hidden: readonly string[]
   readonly warnings: readonly string[]
 }
 
@@ -212,6 +214,17 @@ export interface ProjectsRequest {
 export interface ProjectsResponse {
   readonly ok: true
   readonly projects: readonly string[]
+}
+
+/** 保存隐藏的 MCP 目标；`hidden` 是完整的目标 key 列表。 */
+export interface HiddenTargetsRequest {
+  readonly hidden: readonly string[]
+}
+
+/** 保存隐藏目标的结果；返回去重和清理后的列表。 */
+export interface HiddenTargetsResponse {
+  readonly ok: true
+  readonly hidden: readonly string[]
 }
 
 /** 测试连接失败的原因码；浏览器端按码显示本地化说明。 */

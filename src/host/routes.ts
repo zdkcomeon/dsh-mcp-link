@@ -1,10 +1,10 @@
 /** 注册在 DSH 认证通道下的 HTTP 接口。 */
-import type { CreateEntryRequest, ErrorResponse, LinkRequest, ProjectsRequest, ReconnectRequest, TestConnectionRequest, UnlinkRequest, UpdateEntryRequest } from '../protocol.js'
+import type { CreateEntryRequest, ErrorResponse, HiddenTargetsRequest, HiddenTargetsResponse, LinkRequest, ProjectsRequest, ReconnectRequest, TestConnectionRequest, UnlinkRequest, UpdateEntryRequest } from '../protocol.js'
 import { API_BASE } from '../protocol.js'
-import { ActionError, createEntry, entryDetail, linkServer, saveProjectPaths, unlinkServer, updateEntry, type ActionContext } from './actions.js'
+import { ActionError, createEntry, entryDetail, linkServer, saveHiddenTargets, saveProjectPaths, unlinkServer, updateEntry, type ActionContext } from './actions.js'
 import { reconnectMcp } from './reconnect.js'
 import { scanAll, type LoaderLike, type ProfileLike } from './scan.js'
-import { readProjects } from './state.js'
+import { readProjects, readState } from './state.js'
 import { testConnection } from './test.js'
 
 /** Connection Fetch 路由允许的 HTTP 方法。DSH 0.3 起只接受 GET、HEAD 和 POST。 */
@@ -72,6 +72,12 @@ export function registerRoutes(context: RoutesContext): void {
       fetch: request => handle(context, request, projects),
     },
     {
+      path: `${API_BASE}/hidden`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: request => handle(context, request, hidden),
+    },
+    {
       path: `${API_BASE}/entry`,
       methods: ['GET', 'POST'],
       requestBody: 'buffered',
@@ -101,7 +107,7 @@ export function registerRoutes(context: RoutesContext): void {
 async function scan(context: RoutesContext, request: Request): Promise<Response> {
   const url = new URL(request.url)
   const extraProject = url.searchParams.get('project')?.trim() ?? ''
-  const saved = await readProjects(profileOf(context).home)
+  const saved = await readState(profileOf(context).home)
   const projects = extraProject === '' ? saved.projects : [...saved.projects, extraProject]
   const result = await scanAll({
     loader: loaderOf(context),
@@ -112,6 +118,7 @@ async function scan(context: RoutesContext, request: Request): Promise<Response>
   })
   return json({
     ...result.response,
+    hidden: saved.hidden,
     warnings: [...(saved.warning === undefined ? [] : [saved.warning]), ...result.response.warnings],
   })
 }
@@ -208,6 +215,17 @@ async function projects(context: RoutesContext, request: Request): Promise<Respo
   }
   const saved = await saveProjectPaths(actionContext(context), body.projects)
   return json({ ok: true, projects: saved })
+}
+
+async function hidden(context: RoutesContext, request: Request): Promise<Response> {
+  const body = await readJson<HiddenTargetsRequest>(request)
+  if (!Array.isArray(body.hidden) || body.hidden.some(item => typeof item !== 'string')) {
+    throw new ActionError(400, 'invalid-request', 'hidden 必须是字符串数组')
+  }
+  const saved = await saveHiddenTargets({ profile: profileOf(context) }, body.hidden)
+  const response: HiddenTargetsResponse = { ok: true, hidden: saved }
+  context.log.info(`mcp_setting.hidden_saved: count=${String(saved.length)}`)
+  return json(response)
 }
 
 async function handle(

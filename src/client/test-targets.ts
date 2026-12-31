@@ -48,6 +48,7 @@ function transportReady(value: { readonly transport: string; readonly command?: 
  */
 export function collectTestGroups(
   data: Pick<ScanResponse, 'dsh' | 'system' | 'projects'>,
+  hiddenKeys: ReadonlySet<string> = new Set(),
 ): McpTestGroup[] {
   const groups: MutableTestGroup[] = []
   const seen = new Set<string>()
@@ -66,12 +67,14 @@ export function collectTestGroups(
   for (const entry of data.dsh) {
     if (!isDshTestable(entry)) continue
     const primary: McpTestTarget = { kind: 'dsh', entryId: entry.entryId }
+    if (hiddenKeys.has(testKeyOf(primary))) continue
     if (seen.has(testKeyOf(primary))) continue
     dshGroups.set(entry.entryId, addGroup(primary, entry.serverName))
   }
   const addSource = (server: PublicMcpServer): void => {
     if (!isSourceTestable(server)) return
     const target: McpTestTarget = { kind: 'source', key: server.key }
+    if (hiddenKeys.has(testKeyOf(target))) return
     if (seen.has(testKeyOf(target))) return
     const linkedEntryId = server.linkedEntryId
     if (linkedEntryId !== undefined) {

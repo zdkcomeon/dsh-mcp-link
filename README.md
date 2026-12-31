@@ -45,6 +45,7 @@ dsh plugin --profile desktop add dsh-mcp-link   # Web profile 用 --profile web
 - **已链接识别**：根据传输方式、命令参数或 URL 判断服务是否已经接入 DSH，并在列表中显示 `已链接`。
 - **测试连接**：对已接入或扫描到的 MCP 新开一次握手，显示耗时、协议版本、服务信息和工具数量；失败时显示原因和诊断信息。
 - **一键测试全部**：点击 `已接入 DSH` 标题旁的 `测试全部 MCP`，并发测试当前页面所有可测试的 MCP（已接入、系统和项目）；已链接到同一服务的多行共用一次探测，逐行更新结果并汇总成功和失败数量。
+- **隐藏 MCP 行**：每一行都提供 `隐藏` 按钮，隐藏后不再展示，也不会参与单行测试和 `测试全部 MCP`；工具栏的 `显示已隐藏` 可以临时展示并恢复，隐藏状态保存在本机。
 - **失败重连**：测试失败时弹框询问是否重连，批量测试时在已接入的 DSH 失败行内直接提供 `重连` 按钮；重连原地重载 mcp-client，完成后自动再测试一次。
 - **重连工具**：提供 `mcp_link_reconnect`，Agent 可以根据错误信息直接重连 MCP。
 - **一键接入**：把选中的配置写入当前 profile 的 `cordis.patch.yml`，由 DSH Loader 加载。
@@ -167,13 +168,21 @@ pnpm build
 
 `已接入 DSH`、系统 MCP 和项目 MCP 的每一行都有 `测试连接` 按钮。
 
-`已接入 DSH` 标题旁的 `测试全部 MCP` 会测试当前页面中所有可测试的 MCP（已接入、系统和项目服务），不受搜索筛选影响；不可测试的行（配置不完整或传输方式不支持）会被跳过，源配置里已禁用的行仍会测试。已链接到同一个 DSH 条目的来源行与对应条目共用一次探测，测试按已接入、系统、项目的顺序最多同时进行 4 个，结果逐行更新。顶部汇总按实际探测的服务计数并显示更新的行数；系统来源标签页上的红色数字表示该来源的连接失败数。存在失败时，汇总会保留到手动关闭或开始下一次测试。批量测试不会逐条弹出重连确认框；已接入 DSH 的连接类失败行会直接显示 `重连` 按钮。批量测试进行中，行内操作以及新增、编辑、移除、刷新等会暂时禁用，结束后恢复。
+`已接入 DSH` 标题旁的 `测试全部 MCP` 会测试当前页面中所有可测试的 MCP（已接入、系统和项目服务），不受搜索筛选影响；不可测试的行（配置不完整或传输方式不支持）会被跳过，源配置里已禁用的行仍会测试，已经隐藏的 MCP 不会测试。已链接到同一个 DSH 条目的来源行与对应条目共用一次探测，测试按已接入、系统、项目的顺序最多同时进行 4 个，结果逐行更新。顶部汇总按实际探测的服务计数并显示更新的行数；系统来源标签页上的红色数字表示该来源的连接失败数。存在失败时，汇总会保留到手动关闭或开始下一次测试。批量测试不会逐条弹出重连确认框；已接入 DSH 的连接类失败行会直接显示 `重连` 按钮。批量测试进行中，行内操作以及新增、编辑、移除、刷新等会暂时禁用，结束后恢复。
 
 1. 点击后，Host 会按这条配置新开一个 stdio 子进程或 Streamable HTTP 会话，完成 `initialize` 握手；服务声明 tools 能力时再读取一次 `tools/list`。
 2. 成功时该行显示耗时、协商出的协议版本、服务名称和版本、工具数量；鼠标悬停在工具数量上可以看到部分工具名。
 3. 失败时显示失败原因和诊断信息，例如命令不存在、进程提前退出、握手超时、HTTP 状态码或 JSON-RPC 错误。
 
 测试使用本机当前的配置和环境变量，但不会复用 DSH 已经建立的长连接。测试通过说明服务本身可以连上；如果工具调用仍然提示 `server is disconnected`，说明 DSH 侧的连接已经失效，可以重连这条 MCP。
+
+### 隐藏与恢复
+
+- 每一行操作区的 `隐藏` 按钮会把对应 MCP 行从页面上去掉；隐藏的行不再展示、不参与 `测试全部 MCP`。勾选 `显示已隐藏` 后行内的 `测试连接`、`接入 DSH`、`编辑` 和 `移除` 仍会禁用，需要先 `恢复显示` 才能操作。
+- 隐藏只作用于当前这一行：隐藏已链接的来源行不会隐藏对应的已接入 DSH 行，反之亦然；仍然显示的另一行会照常参与测试。被隐藏的条目仍然保留在源配置和 DSH profile 中，不会删除或改写任何配置。
+- 工具栏出现 `显示已隐藏（N）` 复选框，勾选后会临时展示隐藏的行并标记 `已隐藏`，点击 `恢复显示` 可以恢复；隐藏的行即使被显示也仍然不参与测试。勾选后再次点击 `隐藏` 会让该行保留显示并标记 `已隐藏`。
+- 隐藏或恢复成功后顶部会显示带 `撤销` 按钮的提示；隐藏失败时会显示错误原因。
+- 隐藏列表保存在 `$DSH_HOME/mcp-setting/state.json`，刷新页面或重启 DSH 后仍然保留。源配置发生实质变化后 key 会变化，旧隐藏记录不再匹配新的条目。
 
 ### 重连 MCP
 
@@ -220,10 +229,11 @@ Agent 可以直接调用 `mcp_link_reconnect` 工具重连：传错误信息里�
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
-| `GET` | `/api/mcp-setting/scan` | 读取 DSH、系统和项目 MCP 配置 |
+| `GET` | `/api/mcp-setting/scan` | 读取 DSH、系统和项目 MCP 配置，以及隐藏目标列表 |
 | `POST` | `/api/mcp-setting/link` | 接入一条系统或项目 MCP |
 | `POST` | `/api/mcp-setting/unlink` | 移除当前 profile 中由本插件插入的条目 |
 | `GET` / `POST` | `/api/mcp-setting/projects` | 读取或保存扫描的项目路径 |
+| `POST` | `/api/mcp-setting/hidden` | 保存隐藏的 MCP 目标列表 |
 | `GET` / `POST` | `/api/mcp-setting/entry` | 读取详情、新增或编辑 MCP；POST 带 `entryId` 时为编辑 |
 | `POST` | `/api/mcp-setting/test` | 按 `entryId` 或扫描结果的 `key` 测试一次连接 |
 | `POST` | `/api/mcp-setting/reconnect` | 按 `entryId` 或 `serverName` 重新加载一条已接入的 MCP |
@@ -265,7 +275,7 @@ DSH 0.3 起 Connection Fetch 路由只支持 `GET`、`HEAD` 和 `POST`，所以�
 - 只有已经在 DSH 中运行的 mcp-client 条目可以重连；已禁用的条目需要先在配置中启用。
 - 服务本身不可达时，重连会完成重载但连接测试仍然失败；服务恢复后 mcp-client 会按自己的重连策略继续尝试。
 - 不处理 MCP OAuth、凭据交互和 SSE。
-- 已选工作区路径保存在 `$DSH_HOME/mcp-setting/state.json`，只在本机使用。
+- 已选工作区路径和隐藏的 MCP 目标保存在 `$DSH_HOME/mcp-setting/state.json`，只在本机使用。
 
 ## 开发
 
@@ -354,6 +364,7 @@ cordis.patch.yml                插件 bundle 的配置行
 - Scans project-level `.mcp.json`, `.cursor/mcp.json` and `.vscode/mcp.json` across the workspaces selected in DSH, and substitutes `${workspaceFolder}` and friends.
 - Tests a connection by opening a fresh stdio or Streamable HTTP handshake, then reports latency, negotiated protocol version, server info and tool count.
 - Tests every testable MCP on the page in one click through `Test all MCPs`, sharing one probe across linked rows and reporting per-row results plus a pass/fail summary; the search filter is ignored and incomplete or unsupported rows are skipped.
+- Hides any MCP row from the list and from `Test all MCPs`; hiding is row-local, so a visible linked row still runs. `Show hidden` temporarily reveals hidden rows so they can be restored, and the hidden list persists locally.
 - Reconnects a broken `@deepseek-ai/dsh-mcp-client` entry in place; the same operation is exposed to agents as the `mcp_link_reconnect` tool.
 - Keeps environment variables and request headers on the host: the browser only receives key names and whether a key looks secret.
 

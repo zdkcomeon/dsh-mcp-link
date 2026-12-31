@@ -222,7 +222,7 @@ async function handshake(session: ProbeSession, deadline: number, includeTools: 
   return output
 }
 
-/** 读取工具列表，最多翻 10 页；名称保留前 50 个，详情保留前 500 个。 */
+/** 读取工具列表，翻完所有页；名称保留前 50 个，详情保留前 500 个，总数统计全部页面。 */
 async function listTools(
   session: ProbeSession,
   deadline: number,
@@ -232,23 +232,25 @@ async function listTools(
   const tools: McpToolInfo[] = []
   let count = 0
   let cursor: string | undefined
-  for (let page = 0; page < 10; page++) {
+  const seenCursors = new Set<string>()
+  for (;;) {
     const params = cursor === undefined ? {} : { cursor }
     const listed = asRecord(await session.request('tools/list', params, remaining(deadline)))
-    const items = listed === undefined ? undefined : listed.tools
-    if (Array.isArray(items)) {
-      for (const item of items) {
-        const record = asRecord(item)
-        if (record === undefined) continue
-        const name = asString(record.name)
-        if (name === undefined) continue
-        count++
-        if (names.length < TOOL_NAME_LIMIT) names.push(name)
-        if (includeTools && tools.length < TOOL_DETAIL_LIMIT) tools.push(toolInfoOf(record, name))
-      }
+    if (listed === undefined) throw new ProbeError('protocol', 'tools/list result is not an object')
+    if (!Array.isArray(listed.tools)) throw new ProbeError('protocol', 'tools/list result has no tools array')
+    for (const item of listed.tools) {
+      const record = asRecord(item)
+      if (record === undefined) continue
+      const name = asString(record.name)
+      if (name === undefined) continue
+      count++
+      if (names.length < TOOL_NAME_LIMIT) names.push(name)
+      if (includeTools && tools.length < TOOL_DETAIL_LIMIT) tools.push(toolInfoOf(record, name))
     }
-    const next = listed === undefined ? undefined : listed.nextCursor
+    const next = listed.nextCursor
     if (typeof next !== 'string' || next === '') break
+    if (seenCursors.has(next)) throw new ProbeError('protocol', 'tools/list repeated cursor')
+    seenCursors.add(next)
     cursor = next
   }
   return includeTools ? { count, names, tools } : { count, names }

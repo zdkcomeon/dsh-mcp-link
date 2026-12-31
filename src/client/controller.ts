@@ -154,6 +154,8 @@ export class McpSettingsController {
   private readonly workspaceSource: WorkspaceSourceLike
   private readonly unsubscribeWorkspaces: () => void
   private readonly runningTests = new Map<string, Promise<TestConnectionResult | undefined>>()
+  private readonly toolRequests = new Map<string, number>()
+  private toolRequestSeq = 0
   private selectedPaths = new Set<string>()
   private generation = 0
   private disposed = false
@@ -182,6 +184,7 @@ export class McpSettingsController {
       const data = await apiRequest<ScanResponse>('/scan')
       if (this.stale(generation)) return
       this.selectedPaths = new Set(data.savedProjects)
+      this.toolRequests.clear()
       this.patch(current => {
         const { error: _error, ...rest } = current
         return {
@@ -283,6 +286,7 @@ export class McpSettingsController {
         method: 'POST',
         body: JSON.stringify(body),
       })
+      this.toolRequests.delete(key)
       this.patch(current => {
         if (current.data === undefined) return current
         const tools = { ...current.tools }
@@ -409,6 +413,8 @@ export class McpSettingsController {
     const previous = before?.phase === 'done'
       ? before.result
       : before?.phase === 'loading' ? before.previous : undefined
+    const request = ++this.toolRequestSeq
+    this.toolRequests.set(key, request)
     this.patch(current => ({
       ...current,
       tools: {
@@ -428,6 +434,8 @@ export class McpSettingsController {
         method: 'POST',
         body: JSON.stringify(body),
       })
+      if (this.toolRequests.get(key) !== request) return
+      this.toolRequests.delete(key)
       this.patch(current => {
         const currentState = current.tools[key]
         if (currentState?.phase !== 'loading') return current
@@ -437,6 +445,8 @@ export class McpSettingsController {
         }
       })
     } catch (error) {
+      if (this.toolRequests.get(key) !== request) return
+      this.toolRequests.delete(key)
       this.patch(current => {
         const currentState = current.tools[key]
         if (currentState?.phase !== 'loading') return current
@@ -731,6 +741,7 @@ export class McpSettingsController {
 
   /** 丢弃某个目标缓存的工具列表，避免修改配置后展示过期工具。 */
   private clearTools(key: string): void {
+    this.toolRequests.delete(key)
     this.patch(current => {
       if (!Object.hasOwn(current.tools, key)) return current
       const tools = { ...current.tools }

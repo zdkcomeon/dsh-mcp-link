@@ -112,7 +112,7 @@ const workspaceSource = {
   getSnapshot: () => ({ items: [], phase: 'ready', state: 'ready' }),
 }
 
-async function withController(scan, onTest, run) {
+async function withController(scan, onTest, run, onTools) {
   const originalFetch = globalThis.fetch
   const requests = []
   const hiddenRequests = []
@@ -134,6 +134,7 @@ async function withController(scan, onTest, run) {
       const key = body.entryId === undefined ? `source:${body.key}` : `dsh:${body.entryId}`
       toolsRequests.push(key)
       const dsh = body.entryId !== undefined
+      if (onTools !== undefined) return onTools(key, body)
       return Response.json({
         ok: true,
         target: dsh ? 'dsh' : 'source',
@@ -265,6 +266,50 @@ test('test all probes grouped rows with bounded concurrency and reports summary'
       }
     }
     assert.deepEqual(progress, [0, 1, 2, 3, 4, 5])
+  })
+})
+
+function toolListResponse(key, body, toolName) {
+  return Response.json({
+    ok: true,
+    target: body.entryId === undefined ? 'source' : 'dsh',
+    ...(body.entryId === undefined ? { key: body.key } : { entryId: body.entryId }),
+    serverName: key,
+    transport: 'stdio',
+    connected: true,
+    durationMs: 5,
+    checkedAt: new Date().toISOString(),
+    toolCount: 1,
+    toolNames: [toolName],
+    tools: [{ name: toolName, parameters: [] }],
+  })
+}
+
+test('a stale tools response does not overwrite a newer request', async () => {
+  let releaseFirst
+  const firstResponse = new Promise(resolve => {
+    releaseFirst = () => resolve(toolListResponse('source:src-2', { key: 'src-2' }, 'stale'))
+  })
+  let calls = 0
+  await withController(batchScan(), async () => {
+    throw new Error('unexpected connection test request')
+  }, async ({ injected, store, toolsRequests }) => {
+    const target = { kind: 'source', key: 'src-2' }
+    const firstLoad = injected.toggleTools(target)
+    assert.equal(store.getSnapshot().tools['source:src-2'].phase, 'loading')
+    await injected.setHidden('source:src-2', true, 'two')
+    assert.equal(store.getSnapshot().tools['source:src-2'], undefined)
+    await injected.setHidden('source:src-2', false)
+    await injected.toggleTools(target)
+    assert.equal(store.getSnapshot().tools['source:src-2'].result.tools[0].name, 'fresh')
+    releaseFirst()
+    await firstLoad
+    assert.equal(store.getSnapshot().tools['source:src-2'].result.tools[0].name, 'fresh')
+    assert.deepEqual(toolsRequests, ['source:src-2', 'source:src-2'])
+  }, async (key, body) => {
+    calls++
+    if (calls === 1) return firstResponse
+    return toolListResponse(key, body, 'fresh')
   })
 })
 

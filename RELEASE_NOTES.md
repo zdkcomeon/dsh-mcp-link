@@ -11,7 +11,7 @@
 
 ## 主要变化
 
-- 新增查看工具：每行的 `查看工具` 按钮会按需读取并展开工具列表，显示工具名称、标题、描述、顶层输入参数、枚举值和服务说明；支持按工具名称或描述筛选，结果按行缓存，可以重新读取。
+- 新增查看工具：每行的 `查看工具` 按钮会按需读取并展开工具列表，显示工具名称、标题、描述、顶层输入参数、枚举值和服务说明；工具列表会翻完所有分页统计总数，最多展示前 500 个工具详情，支持按工具名称或描述筛选，结果按行缓存并可重新读取。
 - 新增一键测试全部：`已接入 DSH` 标题旁的 `测试全部 MCP` 会并发测试当前页面所有可测试的 MCP，已链接到同一服务的多行共用一次探测，逐行更新结果并汇总成功和失败数量。
 - 新增隐藏 MCP 行：每一行都可以隐藏，隐藏后不再展示，也不参与单行测试和 `测试全部 MCP`；工具栏的 `显示已隐藏` 可以临时展示并恢复，隐藏状态保存在本机。
 - 新增 `POST /api/mcp-setting/tools` 接口，用于按 `entryId` 或扫描结果的 `key` 读取工具列表、服务说明和输入参数。
@@ -34,7 +34,7 @@ Web profile 使用 `--profile web`。升级 bundle 后需要重新组合一次�
 
 ## 验证
 
-- `pnpm verify` 通过，typecheck、build 和 70 个测试全部通过；`pnpm install --frozen-lockfile` 通过。
+- `pnpm verify` 通过，typecheck、build 和 73 个测试全部通过；`pnpm install --frozen-lockfile` 通过。
 - 在 DSH `0.4.0-rc.2` 的 desktop profile 中确认 `include:dsh-mcp-link` 为 active，`mcp_link_reconnect` 工具注册成功，`settings.section`、`main` 和 `sidebar.panellist` 三个 Slot 均为 active。
 
 ---

@@ -69,7 +69,7 @@ export function McpToolsPanel(props: McpToolsPanelProps) {
           {connected && count !== undefined && (
             <Tag tone="quiet">
               {filterActive && tools !== undefined
-                ? t('toolsFilteredCount', { shown: filteredTools?.length ?? 0, total: count })
+                ? t('toolsFilteredCount', { shown: filteredTools?.length ?? 0, total: tools.length })
                 : count === 1 ? t('testToolCountOne') : t('testToolsCount', { count })}
             </Tag>
           )}

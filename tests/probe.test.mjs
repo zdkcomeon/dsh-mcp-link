@@ -219,6 +219,113 @@ test('http probe follows tools/list pagination', async () => {
   assert.deepEqual(cursors, [undefined, 'page-2'])
 })
 
+test('tool detail probe reads all pages and keeps the first 500 tool details', async () => {
+  const pages = 26
+  const perPage = 20
+  const result = await withServer((request, response) => {
+    let body = ''
+    request.on('data', chunk => { body += chunk })
+    request.on('end', () => {
+      if (request.method === 'DELETE' || body === '') {
+        response.writeHead(200)
+        response.end()
+        return
+      }
+      const message = JSON.parse(body)
+      if (message.method === 'initialize') {
+        response.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 'many-1' })
+        response.end(JSON.stringify({
+          jsonrpc: '2.0',
+          id: message.id,
+          result: { protocolVersion: '2026-07-28', capabilities: { tools: {} }, serverInfo: { name: 'many' } },
+        }))
+        return
+      }
+      if (message.method === 'notifications/initialized') {
+        response.writeHead(202)
+        response.end()
+        return
+      }
+      if (message.method === 'tools/list') {
+        const page = message.params?.cursor === undefined ? 0 : Number(message.params.cursor)
+        const tools = Array.from({ length: perPage }, (_, index) => ({ name: `tool-${page}-${index}` }))
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({
+          jsonrpc: '2.0',
+          id: message.id,
+          result: { tools, ...(page + 1 < pages ? { nextCursor: String(page + 1) } : {}) },
+        }))
+        return
+      }
+      response.writeHead(404)
+      response.end()
+    })
+  }, async url => probeMcp(
+    { name: 'many', transport: 'streamable-http', url },
+    undefined,
+    { includeTools: true },
+  ))
+
+  assert.equal(result.connected, true)
+  assert.equal(result.warning, undefined)
+  assert.equal(result.toolCount, pages * perPage)
+  assert.equal(result.toolNames?.length, 50)
+  assert.equal(result.tools?.length, 500)
+  assert.equal(result.tools?.[0]?.name, 'tool-0-0')
+  assert.equal(result.tools?.[499]?.name, 'tool-24-19')
+})
+
+test('tool detail probe warns when tools/list returns no tools array', async () => {
+  await withServer((request, response) => {
+    let body = ''
+    request.on('data', chunk => { body += chunk })
+    request.on('end', () => {
+      if (request.method === 'DELETE' || body === '') {
+        response.writeHead(200)
+        response.end()
+        return
+      }
+      const message = JSON.parse(body)
+      if (message.method === 'initialize') {
+        response.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 'broken-1' })
+        response.end(JSON.stringify({
+          jsonrpc: '2.0',
+          id: message.id,
+          result: { protocolVersion: '2026-07-28', capabilities: { tools: {} }, serverInfo: { name: 'broken' } },
+        }))
+        return
+      }
+      if (message.method === 'notifications/initialized') {
+        response.writeHead(202)
+        response.end()
+        return
+      }
+      if (message.method === 'tools/list') {
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: {} }))
+        return
+      }
+      response.writeHead(404)
+      response.end()
+    })
+  }, async url => {
+    const detailed = await probeMcp(
+      { name: 'broken', transport: 'streamable-http', url },
+      undefined,
+      { includeTools: true },
+    )
+    assert.equal(detailed.connected, true)
+    assert.equal(detailed.tools, undefined)
+    assert.equal(detailed.toolCount, undefined)
+    assert.match(detailed.warning ?? '', /tools\/list failed: tools\/list result has no tools array/u)
+
+    const plain = await probeMcp({ name: 'broken', transport: 'streamable-http', url })
+    assert.equal(plain.connected, true)
+    assert.equal(plain.toolCount, undefined)
+    assert.match(plain.warning ?? '', /tools\/list failed/u)
+  })
+})
+
 test('tool detail probe reports tools/list failure instead of no tools capability', async () => {
   await withServer((request, response) => {
     let body = ''

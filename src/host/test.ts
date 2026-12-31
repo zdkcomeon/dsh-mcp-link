@@ -3,6 +3,7 @@
  * 再用独立连接探测一次，不信任浏览器传来的命令、URL 或凭据。
  */
 import type {
+  ListToolsResponse,
   McpTransport,
   TestConnectionRequest,
   TestConnectionResult,
@@ -47,6 +48,35 @@ export async function testConnection(
       ...(resolved.failure === undefined ? {} : { error: resolved.failure }),
     }
     : await probeMcp(resolved.probe)
+  return resultOf(resolved, outcome)
+}
+
+/**
+ * 读取一条 MCP 的工具列表，包含工具说明和顶层输入参数。
+ * @param context - 当前 profile 的运行时依赖。
+ * @param request - 只能包含 `entryId` 或 `key` 之一。
+ * @returns 工具列表结果；连接失败也返回 `ok: true`。
+ */
+export async function listConnectionTools(
+  context: ActionContext,
+  request: TestConnectionRequest,
+): Promise<ListToolsResponse> {
+  const resolved = await resolveTest(context, request)
+  const outcome: ProbeOutcome = resolved.probe === undefined
+    ? {
+      connected: false,
+      durationMs: 0,
+      ...(resolved.failure === undefined ? {} : { error: resolved.failure }),
+    }
+    : await probeMcp(resolved.probe, undefined, { includeTools: true })
+  return {
+    ...resultOf(resolved, outcome),
+    ...(outcome.serverInstructions === undefined ? {} : { serverInstructions: outcome.serverInstructions }),
+    ...(outcome.tools === undefined ? {} : { tools: outcome.tools }),
+  }
+}
+
+function resultOf(resolved: ResolvedTest, outcome: ProbeOutcome): TestConnectionResult {
   const serverInfo = outcome.serverName === undefined && outcome.serverVersion === undefined
     ? undefined
     : {

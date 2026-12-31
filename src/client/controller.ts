@@ -10,6 +10,7 @@ import type {
   HiddenTargetsResponse,
   LinkRequest,
   LinkResponse,
+  ListToolsResponse,
   ProjectsRequest,
   ProjectsResponse,
   ReconnectRequest,
@@ -68,6 +69,17 @@ export interface McpTestAllProgress {
   readonly completed: number
 }
 
+/** 一次工具列表读取在页面里的状态。 */
+export type McpToolsState =
+  | {
+    readonly phase: 'loading'
+    readonly expanded: boolean
+    /** 重新读取时保留上一次的结果，避免面板内容闪烁消失。 */
+    readonly previous?: ListToolsResponse
+  }
+  | { readonly phase: 'done'; readonly result: ListToolsResponse; readonly expanded: boolean }
+  | { readonly phase: 'error'; readonly message: string; readonly expanded: boolean }
+
 /** 页面快照。 */
 export interface McpSnapshot {
   readonly status: 'loading' | 'ready' | 'error'
@@ -78,6 +90,8 @@ export interface McpSnapshot {
   readonly notice?: McpNotice
   /** 每个目标最近一次连接测试的状态。 */
   readonly tests: Readonly<Record<string, McpTestState>>
+  /** 每个目标最近一次工具列表读取的状态与展开状态。 */
+  readonly tools: Readonly<Record<string, McpToolsState>>
   /** 一键测试全部 MCP 的进度；空闲时省略。 */
   readonly testAll?: McpTestAllProgress
   /** 工作区列表加手动添加的路径。 */
@@ -99,6 +113,10 @@ export interface McpSettingsInjected {
   test: (target: McpTestTarget) => Promise<TestConnectionResult | undefined>
   /** 测试当前页面所有可测试的 MCP，逐行更新结果并汇总。 */
   testAll: () => Promise<void>
+  /** 展开、收起或读取一条 MCP 的工具列表。 */
+  toggleTools: (target: McpTestTarget) => Promise<void>
+  /** 强制重新读取一条 MCP 的工具列表并展开。 */
+  loadTools: (target: McpTestTarget) => Promise<void>
   /** 隐藏或恢复一个 MCP 目标；隐藏的行不再展示，也不参与测试。 */
   setHidden: (key: string, hidden: boolean, label?: string) => Promise<boolean>
   /** 重新加载一条已接入 MCP 的 mcp-client 条目。 */
@@ -121,6 +139,7 @@ const INITIAL: McpSnapshot = {
   status: 'loading',
   busy: [],
   tests: {},
+  tools: {},
   workspaces: [],
   workspaceState: 'loading',
 }
@@ -169,6 +188,7 @@ export class McpSettingsController {
           ...rest,
           status: 'ready',
           data,
+          tools: {},
           busy: removeBusy(current.busy, 'refresh'),
         }
       })
@@ -196,6 +216,7 @@ export class McpSettingsController {
       })
       this.setNotice({ kind: 'linked', restartRequired: result.restartRequired })
       this.clearTest(`dsh:${result.entryId}`)
+      this.clearTools(`dsh:${result.entryId}`)
       await this.refresh()
       return true
     } catch (error) {
@@ -218,6 +239,7 @@ export class McpSettingsController {
       })
       this.setNotice({ kind: 'unlinked', restartRequired: result.restartRequired })
       this.clearTest(`dsh:${entryId}`)
+      this.clearTools(`dsh:${entryId}`)
       await this.refresh()
       return true
     } catch (error) {
@@ -263,8 +285,10 @@ export class McpSettingsController {
       })
       this.patch(current => {
         if (current.data === undefined) return current
+        const tools = { ...current.tools }
+        delete tools[key]
         if (!hidden) {
-          return { ...current, data: { ...current.data, hidden: result.hidden } }
+          return { ...current, data: { ...current.data, hidden: result.hidden }, tools }
         }
         const tests = { ...current.tests }
         delete tests[key]
@@ -272,6 +296,7 @@ export class McpSettingsController {
           ...current,
           data: { ...current.data, hidden: result.hidden },
           tests,
+          tools,
         }
       })
       succeeded = true
@@ -296,6 +321,7 @@ export class McpSettingsController {
   async testAll(): Promise<void> {
     const snapshot = this.store.getSnapshot()
     if (snapshot.busy.length > 0) return
+    if (Object.values(snapshot.tools).some(state => state.phase === 'loading')) return
     if (snapshot.data === undefined) return
     const groups = collectTestGroups(snapshot.data, new Set(snapshot.data.hidden))
     if (groups.length === 0) return
@@ -341,6 +367,87 @@ export class McpSettingsController {
         return { ...rest, busy: removeBusy(current.busy, TEST_ALL_BUSY) }
       })
       this.setNotice({ kind: 'tested-all', connected, failed, rows, failedNames })
+    }
+  }
+
+  /** 展开、收起或读取一条 MCP 的工具列表；收起后再次展开会复用已有结果。 */
+  async toggleTools(target: McpTestTarget): Promise<void> {
+    const key = testKeyOf(target)
+    const snapshot = this.store.getSnapshot()
+    const state = snapshot.tools[key]
+    if (snapshot.busy.length > 0 || snapshot.data?.hidden?.includes(key) === true) return
+    if (state !== undefined && state.expanded) {
+      this.patch(current => {
+        const currentState = current.tools[key]
+        if (currentState === undefined) return current
+        return { ...current, tools: { ...current.tools, [key]: { ...currentState, expanded: false } } }
+      })
+      return
+    }
+    if (state !== undefined && state.phase !== 'error') {
+      this.patch(current => {
+        const currentState = current.tools[key]
+        if (currentState === undefined || currentState.phase === 'error') return current
+        return { ...current, tools: { ...current.tools, [key]: { ...currentState, expanded: true } } }
+      })
+      return
+    }
+    await this.startTools(target, key)
+  }
+
+  /** 强制重新读取一条 MCP 的工具列表并展开。 */
+  async loadTools(target: McpTestTarget): Promise<void> {
+    const key = testKeyOf(target)
+    const snapshot = this.store.getSnapshot()
+    if (snapshot.tools[key]?.phase === 'loading') return
+    if (snapshot.busy.length > 0 || snapshot.data?.hidden?.includes(key) === true) return
+    await this.startTools(target, key)
+  }
+
+  private async startTools(target: McpTestTarget, key: string): Promise<void> {
+    const before = this.store.getSnapshot().tools[key]
+    const previous = before?.phase === 'done'
+      ? before.result
+      : before?.phase === 'loading' ? before.previous : undefined
+    this.patch(current => ({
+      ...current,
+      tools: {
+        ...current.tools,
+        [key]: {
+          phase: 'loading',
+          expanded: true,
+          ...(previous === undefined ? {} : { previous }),
+        },
+      },
+    }))
+    try {
+      const body: TestConnectionRequest = target.kind === 'dsh'
+        ? { entryId: target.entryId }
+        : { key: target.key }
+      const result = await apiRequest<ListToolsResponse>('/tools', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      })
+      this.patch(current => {
+        const currentState = current.tools[key]
+        if (currentState?.phase !== 'loading') return current
+        return {
+          ...current,
+          tools: { ...current.tools, [key]: { phase: 'done', result, expanded: currentState.expanded } },
+        }
+      })
+    } catch (error) {
+      this.patch(current => {
+        const currentState = current.tools[key]
+        if (currentState?.phase !== 'loading') return current
+        return {
+          ...current,
+          tools: {
+            ...current.tools,
+            [key]: { phase: 'error', message: messageOf(error), expanded: currentState.expanded },
+          },
+        }
+      })
     }
   }
 
@@ -414,6 +521,7 @@ export class McpSettingsController {
         method: 'POST',
         body: JSON.stringify(body),
       })
+      this.clearTools(`dsh:${entryId}`)
       const test = result.test
       if (test !== undefined) {
         this.patch(current => ({
@@ -477,6 +585,7 @@ export class McpSettingsController {
       })
       this.setNotice({ kind: 'updated', restartRequired: result.restartRequired })
       this.clearTest(`dsh:${request.entryId}`)
+      this.clearTools(`dsh:${request.entryId}`)
       await this.refresh()
       return true
     } catch (error) {
@@ -542,6 +651,8 @@ export class McpSettingsController {
       unlink: entryId => this.unlink(entryId),
       test: target => this.test(target),
       testAll: () => this.testAll(),
+      toggleTools: target => this.toggleTools(target),
+      loadTools: target => this.loadTools(target),
       setHidden: (key, hidden, label) => this.setHidden(key, hidden, label),
       reconnect: entryId => this.reconnect(entryId),
       loadEntry: entryId => this.loadEntry(entryId),
@@ -615,6 +726,16 @@ export class McpSettingsController {
       const tests = { ...current.tests }
       delete tests[key]
       return { ...current, tests }
+    })
+  }
+
+  /** 丢弃某个目标缓存的工具列表，避免修改配置后展示过期工具。 */
+  private clearTools(key: string): void {
+    this.patch(current => {
+      if (!Object.hasOwn(current.tools, key)) return current
+      const tools = { ...current.tools }
+      delete tools[key]
+      return { ...current, tools }
     })
   }
 

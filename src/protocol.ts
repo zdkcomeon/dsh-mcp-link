@@ -281,6 +281,41 @@ export interface TestConnectionResult {
   }
 }
 
+/** MCP 工具的一个输入参数；由 tools/list 的 inputSchema 归一化得到。 */
+export interface McpToolParameter {
+  /** 参数名，对应 inputSchema.properties 的键。 */
+  readonly name: string
+  /** JSON Schema 声明的类型，例如 string 或 string | null。 */
+  readonly type?: string
+  /** 是否在 inputSchema.required 中声明为必填。 */
+  readonly required: boolean
+  /** 参数说明。 */
+  readonly description?: string
+  /** 枚举取值。 */
+  readonly enumValues?: readonly string[]
+}
+
+/** 一个可查看的 MCP 工具。 */
+export interface McpToolInfo {
+  readonly name: string
+  /** 服务声明的展示名称；可能和 name 相同。 */
+  readonly title?: string
+  readonly description?: string
+  /** 顶层输入参数；没有 properties 时为空数组。 */
+  readonly parameters: readonly McpToolParameter[]
+}
+
+/** 读取一个 MCP 的工具列表；`entryId` 与 `key` 只能提供一个。 */
+export type ListToolsRequest = TestConnectionRequest
+
+/** 工具列表读取结果；连接失败也是正常结果。 */
+export interface ListToolsResponse extends TestConnectionResult {
+  /** 服务在 initialize 响应里声明的使用说明。 */
+  readonly serverInstructions?: string
+  /** 工具详情；服务没有 tools 能力或连接失败时省略。 */
+  readonly tools?: readonly McpToolInfo[]
+}
+
 /** 重新加载一条已接入 DSH 的 MCP 连接；`entryId` 与 `serverName` 只能提供一个。 */
 export interface ReconnectRequest {
   /** 当前 DSH 已加载的条目 id。 */

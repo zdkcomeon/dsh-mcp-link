@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { ActionError } from '../lib/host/actions.js'
 import { scanAll } from '../lib/host/scan.js'
 import { writeProjects } from '../lib/host/state.js'
-import { testConnection } from '../lib/host/test.js'
+import { listConnectionTools, testConnection } from '../lib/host/test.js'
 
 const fixture = fileURLToPath(new URL('./fixtures/fake-mcp-stdio.mjs', import.meta.url))
 
@@ -62,6 +62,40 @@ test('tests a DSH entry with the runtime config resolved by the loader', async (
     assert.equal(result.toolCount, 2)
     assert.equal(result.serverInfo?.name, 'fake-server')
     assert.equal(result.serverInfo?.version, 'configured-token')
+  } finally {
+    await rm(fixtureFiles.dir, { recursive: true, force: true })
+  }
+})
+
+test('lists tools with descriptions and input parameters for a DSH entry', async () => {
+  const fixtureFiles = await fixtureProfile()
+  try {
+    const config = runtimeConfig()
+    const loader = {
+      entries: () => [{
+        options: { id: 'mcp-fake', name: '@deepseek-ai/dsh-mcp-client', config: { ...config } },
+        fiber: { state: 2, config },
+      }],
+    }
+    const result = await listConnectionTools(contextFor(loader, profileOf(fixtureFiles)), { entryId: 'mcp-fake' })
+    assert.equal(result.ok, true)
+    assert.equal(result.target, 'dsh')
+    assert.equal(result.connected, true)
+    assert.equal(result.serverInstructions, 'fake instructions')
+    assert.equal(result.toolCount, 2)
+    assert.deepEqual(result.toolNames, ['alpha', 'beta'])
+    assert.deepEqual(result.tools, [
+      {
+        name: 'alpha',
+        title: 'Alpha Tool',
+        description: 'first tool',
+        parameters: [
+          { name: 'query', type: 'string', required: true, description: 'Search query' },
+          { name: 'limit', type: 'integer', required: false, description: 'Max results', enumValues: ['10', '20'] },
+        ],
+      },
+      { name: 'beta', description: 'second tool', parameters: [] },
+    ])
   } finally {
     await rm(fixtureFiles.dir, { recursive: true, force: true })
   }

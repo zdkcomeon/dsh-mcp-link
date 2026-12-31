@@ -100,6 +100,7 @@ curl -s -X PATCH https://api.github.com/repos/zdkcomeon/dsh-mcp-link \
 > - 一键写入当前 profile 的 `cordis.patch.yml`，保留注释和未修改的 `!!js` 表达式
 > - 项目 MCP：从 DSH 工作区多选，扫描 `.mcp.json`、`.cursor/mcp.json`、`.vscode/mcp.json`
 > - 测试连接：新开一次握手，显示耗时、协议版本、服务信息和工具数量；失败时说明原因
+> - 查看工具：按需读取并展开工具列表，查看工具名称、描述、输入参数和服务说明
 > - 一键测试全部：并发测试页面上的 MCP，已链接到同一服务的行共用一次探测，逐行显示结果并汇总
 > - 隐藏 MCP：不关心的行可以隐藏，隐藏后不再展示也不参与测试；工具栏可以随时显示并恢复
 > - 失败重连：原地重载 mcp-client，完成后自动再测一次；Agent 也能调用 `mcp_link_reconnect` 自己修

@@ -36,7 +36,19 @@ function handle(line) {
   if (message.method === 'tools/list') {
     respond(message.id, {
       tools: [
-        { name: 'alpha', description: 'first tool', inputSchema: { type: 'object' } },
+        {
+          name: 'alpha',
+          title: 'Alpha Tool',
+          description: 'first tool',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              query: { type: 'string', description: 'Search query' },
+              limit: { type: 'integer', description: 'Max results', enum: [10, 20] },
+            },
+            required: ['query'],
+          },
+        },
         { name: 'beta', description: 'second tool', inputSchema: { type: 'object' } },
       ],
     })

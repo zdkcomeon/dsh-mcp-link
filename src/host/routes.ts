@@ -5,7 +5,7 @@ import { ActionError, createEntry, entryDetail, linkServer, saveHiddenTargets, s
 import { reconnectMcp } from './reconnect.js'
 import { scanAll, type LoaderLike, type ProfileLike } from './scan.js'
 import { readProjects, readState } from './state.js'
-import { testConnection } from './test.js'
+import { listConnectionTools, testConnection } from './test.js'
 
 /** Connection Fetch 路由允许的 HTTP 方法。DSH 0.3 起只接受 GET、HEAD 和 POST。 */
 type FetchMethod = 'GET' | 'HEAD' | 'POST'
@@ -88,6 +88,12 @@ export function registerRoutes(context: RoutesContext): void {
       methods: ['POST'],
       requestBody: 'buffered',
       fetch: request => handle(context, request, test),
+    },
+    {
+      path: `${API_BASE}/tools`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: request => handle(context, request, tools),
     },
     {
       path: `${API_BASE}/reconnect`,
@@ -183,6 +189,24 @@ async function test(context: RoutesContext, request: Request): Promise<Response>
     `mcp_setting.connection_tested: target=${response.target} entry=${response.entryId ?? '-'} key=${response.key ?? '-'}`
     + ` server=${response.serverName.replace(/\s+/gu, '_')} transport=${response.transport} connected=${String(response.connected)}`
     + ` duration=${String(response.durationMs)}ms${response.error === undefined ? '' : ` code=${response.error.code}`}`,
+  )
+  return json(response)
+}
+
+async function tools(context: RoutesContext, request: Request): Promise<Response> {
+  const body = await readJson<TestConnectionRequest>(request)
+  if (body.entryId !== undefined && typeof body.entryId !== 'string') {
+    throw new ActionError(400, 'invalid-request', 'entryId 必须是字符串')
+  }
+  if (body.key !== undefined && typeof body.key !== 'string') {
+    throw new ActionError(400, 'invalid-request', 'key 必须是字符串')
+  }
+  const response = await listConnectionTools(actionContext(context), body)
+  context.log.info(
+    `mcp_setting.tools_listed: target=${response.target} entry=${response.entryId ?? '-'} key=${response.key ?? '-'}`
+    + ` server=${response.serverName.replace(/\s+/gu, '_')} transport=${response.transport} connected=${String(response.connected)}`
+    + ` tools=${String(response.tools?.length ?? 0)} count=${String(response.toolCount ?? 0)} duration=${String(response.durationMs)}ms`
+    + `${response.error === undefined ? '' : ` code=${response.error.code}`}`,
   )
   return json(response)
 }

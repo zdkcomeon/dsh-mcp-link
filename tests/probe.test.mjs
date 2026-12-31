@@ -35,6 +35,7 @@ test('stdio probe completes the MCP handshake and lists tools', async () => {
   assert.equal(result.serverVersion, 'configured-token')
   assert.equal(result.toolCount, 2)
   assert.deepEqual(result.toolNames, ['alpha', 'beta'])
+  assert.equal(result.tools, undefined)
   assert.equal(result.error, undefined)
   assert.ok(result.durationMs >= 0)
 })
@@ -53,6 +54,30 @@ test('stdio probe scrubs ambient secrets and keeps configured env', async () => 
   } finally {
     delete process.env.FAKE_MCP_AMBIENT_TOKEN
   }
+})
+
+test('stdio probe can include tool descriptions and input parameters', async () => {
+  const result = await probeMcp({
+    name: 'fake',
+    transport: 'stdio',
+    command: process.execPath,
+    args: [fixture],
+    env,
+  }, undefined, { includeTools: true })
+  assert.equal(result.connected, true)
+  assert.equal(result.serverInstructions, 'fake instructions')
+  assert.deepEqual(result.tools, [
+    {
+      name: 'alpha',
+      title: 'Alpha Tool',
+      description: 'first tool',
+      parameters: [
+        { name: 'query', type: 'string', required: true, description: 'Search query' },
+        { name: 'limit', type: 'integer', required: false, description: 'Max results', enumValues: ['10', '20'] },
+      ],
+    },
+    { name: 'beta', description: 'second tool', parameters: [] },
+  ])
 })
 
 test('stdio probe reports a command that cannot start', async () => {
@@ -192,6 +217,63 @@ test('http probe follows tools/list pagination', async () => {
   assert.equal(result.toolCount, 3)
   assert.deepEqual(result.toolNames, ['one', 'two', 'three'])
   assert.deepEqual(cursors, [undefined, 'page-2'])
+})
+
+test('tool detail probe reports tools/list failure instead of no tools capability', async () => {
+  await withServer((request, response) => {
+    let body = ''
+    request.on('data', chunk => { body += chunk })
+    request.on('end', () => {
+      if (request.method === 'DELETE' || body === '') {
+        response.writeHead(200)
+        response.end()
+        return
+      }
+      const message = JSON.parse(body)
+      if (message.method === 'initialize') {
+        response.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 'error-1' })
+        response.end(JSON.stringify({
+          jsonrpc: '2.0',
+          id: message.id,
+          result: {
+            protocolVersion: '2026-07-28',
+            capabilities: { tools: {} },
+            serverInfo: { name: 'no-tools' },
+          },
+        }))
+        return
+      }
+      if (message.method === 'notifications/initialized') {
+        response.writeHead(202)
+        response.end()
+        return
+      }
+      if (message.method === 'tools/list') {
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({
+          jsonrpc: '2.0',
+          id: message.id,
+          error: { code: -32601, message: 'Method not found' },
+        }))
+        return
+      }
+      response.writeHead(404)
+      response.end()
+    })
+  }, async url => {
+    const detailed = await probeMcp(
+      { name: 'no-tools', transport: 'streamable-http', url },
+      undefined,
+      { includeTools: true },
+    )
+    assert.equal(detailed.connected, true)
+    assert.equal(detailed.tools, undefined)
+    assert.match(detailed.warning ?? '', /tools\/list failed/u)
+
+    const plain = await probeMcp({ name: 'no-tools', transport: 'streamable-http', url })
+    assert.equal(plain.connected, true)
+    assert.equal(plain.warning, undefined)
+  })
 })
 
 test('http probe parses a streamable SSE response', async () => {

@@ -68,7 +68,7 @@
 
 - 官方 `@deepseek-ai/*` 的运行时包放 `peerDependencies`；需要与宿主共享实例的包同时保留在 `devDependencies`，供类型检查和独立构建使用。
 - 不要把这些官方包放到 `dependencies`。第三方独立依赖仍放 `dependencies`（例如 `yaml`、`smol-toml`）。
-- DSH peer 范围要给预发布版本留出匹配分支，例如 `^0.4.0-rc.1`；当前 `engines.dsh` 也是 `^0.4.0-rc.1`。
+- DSH peer 范围要给预发布版本留出匹配分支，例如 `^0.4.0-rc.2`；当前 `engines.dsh` 也是 `^0.4.0-rc.2`。
 - 改过依赖后运行 `pnpm install` 更新 `pnpm-lock.yaml`。
 - 发版前必须运行 `pnpm verify`，确保 typecheck、build 和全部测试通过。
 - `lib/` 是构建产物且被 `.gitignore` 忽略，不要提交；构建脚本和发布流程会生成它。

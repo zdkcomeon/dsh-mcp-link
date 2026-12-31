@@ -116,6 +116,7 @@ async function withController(scan, onTest, run) {
   const originalFetch = globalThis.fetch
   const requests = []
   const hiddenRequests = []
+  const toolsRequests = []
   const hiddenState = [...(scan.hidden ?? [])]
   let active = 0
   let maxActive = 0
@@ -127,6 +128,38 @@ async function withController(scan, onTest, run) {
       hiddenRequests.push([...body.hidden])
       hiddenState.splice(0, hiddenState.length, ...body.hidden)
       return Response.json({ ok: true, hidden: [...hiddenState] })
+    }
+    if (path === '/api/mcp-setting/tools') {
+      const body = JSON.parse(init.body)
+      const key = body.entryId === undefined ? `source:${body.key}` : `dsh:${body.entryId}`
+      toolsRequests.push(key)
+      const dsh = body.entryId !== undefined
+      return Response.json({
+        ok: true,
+        target: dsh ? 'dsh' : 'source',
+        ...(dsh ? { entryId: body.entryId } : { key: body.key }),
+        serverName: key,
+        transport: 'stdio',
+        connected: true,
+        durationMs: 5,
+        checkedAt: new Date().toISOString(),
+        protocolVersion: '2026-07-28',
+        serverInfo: { name: 'fake', version: '1.0.0' },
+        serverInstructions: 'use carefully',
+        toolCount: 2,
+        toolNames: ['alpha', 'beta'],
+        tools: [
+          {
+            name: 'alpha',
+            title: 'Alpha Tool',
+            description: 'first tool',
+            parameters: [
+              { name: 'query', type: 'string', required: true, description: 'Search query' },
+            ],
+          },
+          { name: 'beta', description: 'second tool', parameters: [] },
+        ],
+      })
     }
     if (path !== '/api/mcp-setting/test') throw new Error(`unexpected request ${path}`)
     const body = JSON.parse(init.body)
@@ -154,6 +187,7 @@ async function withController(scan, onTest, run) {
       snapshots,
       requests,
       hiddenRequests,
+      toolsRequests,
       maxActive: () => maxActive,
     })
   } finally {
@@ -385,5 +419,62 @@ test('hidden MCPs are skipped by test all and lose their row result', async () =
       label: 'two',
     })
     assert.deepEqual(hiddenRequests, [['source:src-2'], []])
+  })
+})
+
+test('tools are loaded on demand, cached, reloaded and cleared when hidden', async () => {
+  await withController(batchScan(), async () => {
+    throw new Error('unexpected connection test request')
+  }, async ({ controller, injected, store, toolsRequests }) => {
+    const target = { kind: 'source', key: 'src-2' }
+    const first = injected.toggleTools(target)
+    assert.equal(store.getSnapshot().tools['source:src-2'].phase, 'loading')
+    await first
+    let snapshot = store.getSnapshot()
+    assert.equal(snapshot.tools['source:src-2'].phase, 'done')
+    assert.equal(snapshot.tools['source:src-2'].expanded, true)
+    assert.equal(snapshot.tools['source:src-2'].result.serverInstructions, 'use carefully')
+    assert.deepEqual(snapshot.tools['source:src-2'].result.tools.map(tool => tool.name), ['alpha', 'beta'])
+    assert.deepEqual(toolsRequests, ['source:src-2'])
+
+    await injected.toggleTools(target)
+    snapshot = store.getSnapshot()
+    assert.equal(snapshot.tools['source:src-2'].expanded, false)
+    assert.deepEqual(toolsRequests, ['source:src-2'])
+
+    await injected.toggleTools(target)
+    snapshot = store.getSnapshot()
+    assert.equal(snapshot.tools['source:src-2'].expanded, true)
+    assert.deepEqual(toolsRequests, ['source:src-2'])
+
+    const reload = injected.loadTools(target)
+    let loading = store.getSnapshot().tools['source:src-2']
+    assert.equal(loading.phase, 'loading')
+    assert.equal(loading.expanded, true)
+    assert.equal(loading.previous?.serverInstructions, 'use carefully')
+    await injected.toggleTools(target)
+    loading = store.getSnapshot().tools['source:src-2']
+    assert.equal(loading.phase, 'loading')
+    assert.equal(loading.expanded, false)
+    await reload
+    snapshot = store.getSnapshot()
+    assert.equal(snapshot.tools['source:src-2'].phase, 'done')
+    assert.equal(snapshot.tools['source:src-2'].expanded, false)
+    assert.deepEqual(toolsRequests, ['source:src-2', 'source:src-2'])
+    await injected.toggleTools(target)
+    assert.equal(store.getSnapshot().tools['source:src-2'].expanded, true)
+    assert.deepEqual(toolsRequests, ['source:src-2', 'source:src-2'])
+
+    await controller.refresh()
+    assert.deepEqual(store.getSnapshot().tools, {})
+    await injected.loadTools(target)
+    assert.equal(store.getSnapshot().tools['source:src-2'].phase, 'done')
+
+    await injected.setHidden('source:src-2', true, 'two')
+    snapshot = store.getSnapshot()
+    assert.equal(snapshot.tools['source:src-2'], undefined)
+    await injected.toggleTools(target)
+    assert.equal(store.getSnapshot().tools['source:src-2'], undefined)
+    assert.deepEqual(toolsRequests, ['source:src-2', 'source:src-2', 'source:src-2'])
   })
 })

@@ -87,6 +87,51 @@ test('routes a connection test through the authenticated /api handler', async ()
   }
 })
 
+test('routes a tool list request through the authenticated /api handler', async () => {
+  const files = await fixtureFiles()
+  try {
+    const config = {
+      serverName: 'fake',
+      transport: 'stdio',
+      command: process.execPath,
+      args: [fixture],
+      env: { FAKE_MCP_CONFIG_TOKEN: 'configured-token' },
+    }
+    const loader = {
+      entries: () => [{
+        options: { id: 'mcp-fake', name: '@deepseek-ai/dsh-mcp-client', config },
+        fiber: { state: 2, config },
+      }],
+    }
+    const { routes, logs } = routeOf(loader, files.profile)
+    const route = routes.get('/api/mcp-setting/tools')
+    assert.ok(route)
+    assert.deepEqual(route.methods, ['POST'])
+    const response = await route.fetch(request({ entryId: 'mcp-fake' }, '/api/mcp-setting/tools'))
+    assert.equal(response.status, 200)
+    const payload = await response.json()
+    assert.equal(payload.ok, true)
+    assert.equal(payload.target, 'dsh')
+    assert.equal(payload.connected, true)
+    assert.equal(payload.toolCount, 2)
+    assert.deepEqual(payload.toolNames, ['alpha', 'beta'])
+    assert.equal(payload.tools[0].name, 'alpha')
+    assert.equal(payload.tools[0].description, 'first tool')
+    assert.equal(payload.tools[0].parameters[0].name, 'query')
+    assert.equal(payload.tools[0].parameters[0].required, true)
+    assert.equal(payload.serverInstructions, 'fake instructions')
+    assert.ok(logs.some(line => line.startsWith('mcp_setting.tools_listed:')))
+    assert.ok(logs.every(line => !line.includes('configured-token')))
+
+    const bad = await route.fetch(request({}, '/api/mcp-setting/tools'))
+    assert.equal(bad.status, 400)
+    const badPayload = await bad.json()
+    assert.equal(badPayload.error.code, 'invalid-request')
+  } finally {
+    await rm(files.dir, { recursive: true, force: true })
+  }
+})
+
 test('routes a reconnect through the authenticated /api handler', async () => {
   const files = await fixtureFiles()
   try {

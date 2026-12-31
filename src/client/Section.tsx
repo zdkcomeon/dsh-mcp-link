@@ -1,13 +1,15 @@
 /** MCP 链接设置页。 */
-import { useEffect, useId, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { Button, Checkbox, Input, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale, InjectFace } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { CreateEntryRequest, DshMcpEntry, EditableEntry, EntrySettings, McpSourceGroup, PublicMcpServer, ScanResponse, TestConnectionResult, TestFailureCode } from '../protocol.js'
-import type { McpSettingsInjected, McpSnapshot, McpTestState, WorkspaceOption } from './controller.js'
+import type { CreateEntryRequest, DshMcpEntry, EditableEntry, EntrySettings, McpSourceGroup, PublicMcpServer, ScanResponse, TestConnectionResult } from '../protocol.js'
+import type { McpSettingsInjected, McpSnapshot, McpTestState, McpToolsState, WorkspaceOption } from './controller.js'
 import { EntryEditor } from './EntryEditor.js'
 import { JsonImportDialog } from './JsonImportDialog.js'
 import { NS } from './locales.js'
+import { shouldOfferReconnect, testReason } from './test-diagnostics.js'
 import { collectTestGroups, isDshTestable, isSourceTestable, testKeyOf, type McpTestTarget } from './test-targets.js'
+import { McpToolsPanel } from './ToolsPanel.js'
 import { WorkspaceSelect } from './WorkspaceSelect.js'
 
 /** 页面 props：运行时关闭设置、locale 文案、注入的数据与动作。 */
@@ -28,17 +30,31 @@ function ServerRow(props: {
   readonly hidden: boolean
   readonly locked: boolean
   readonly testState: McpTestState | undefined
+  readonly toolsState: McpToolsState | undefined
   readonly onLink: (server: PublicMcpServer) => void
   readonly onTest: (target: McpTestTarget) => void
+  readonly onToggleTools: () => void
+  readonly onLoadTools: () => void
   readonly onToggleHidden?: (() => void) | undefined
   readonly t: McpSettingsSectionProps['t']
 }) {
-  const { server, busy, hidden, locked, testState, onLink, onTest, onToggleHidden, t } = props
+  const {
+    server, busy, hidden, locked, testState, toolsState, onLink, onTest, onToggleTools, onLoadTools,
+    onToggleHidden, t,
+  } = props
   const hideHelpId = useId()
+  const toolsPanelId = useId()
+  const toolsButtonRef = useRef<HTMLButtonElement>(null)
   const linked = server.linkedEntryId !== undefined
   const blocked = server.unsupported !== undefined || server.disabled === true
   const testing = testState?.phase === 'running'
   const testable = isSourceTestable(server)
+  const toolsLoading = toolsState?.phase === 'loading'
+  const toolsExpanded = toolsState !== undefined && toolsState.expanded
+  const toggleToolsAndFocus = () => {
+    onToggleTools()
+    toolsButtonRef.current?.focus()
+  }
   const tags = (
     <div className="dsh-mcp-row-title">
       <span className="dsh-mcp-name">{server.name}</span>
@@ -52,7 +68,8 @@ function ServerRow(props: {
     </div>
   )
   return (
-    <div className="dsh-mcp-row" data-hidden={hidden || undefined}>
+    <>
+      <div className="dsh-mcp-row" data-hidden={hidden || undefined}>
       <div className="dsh-mcp-row-main">
         {tags}
         <div className="dsh-mcp-row-meta">
@@ -87,6 +104,29 @@ function ServerRow(props: {
         <TestResultView state={hidden ? undefined : testState} t={t} />
       </div>
       <div className="dsh-mcp-row-actions">
+        <Button
+          ref={toolsButtonRef}
+          size="sm"
+          variant="outline"
+          className="dsh-mcp-tools-toggle"
+          disabled={testing || busy || locked || hidden || !testable}
+          title={hidden
+            ? t('hiddenActionHint')
+            : !testable
+              ? t('testUnavailable')
+              : toolsState?.phase === 'done' && !toolsExpanded
+                ? t('toolsHintCached')
+                : t('toolsHint')}
+          aria-label={toolsExpanded
+            ? t('toolsCollapseTarget', { name: server.name })
+            : t('toolsShowTarget', { name: server.name })}
+          aria-expanded={toolsExpanded}
+          aria-busy={toolsLoading || undefined}
+          aria-controls={toolsExpanded && !hidden ? toolsPanelId : undefined}
+          onClick={toggleToolsAndFocus}
+        >
+          {toolsExpanded ? t('toolsCollapse') : t('toolsShow')}
+        </Button>
         {onToggleHidden !== undefined && (
           <>
             <Button
@@ -111,12 +151,14 @@ function ServerRow(props: {
         <Button
           size="sm"
           variant="outline"
-          disabled={testing || locked || hidden || !testable}
+          disabled={testing || locked || hidden || toolsLoading || !testable}
           title={hidden
             ? t('hiddenNotTested')
-            : testable
-              ? t('testHint')
-              : (server.unsupported ?? (server.disabled === true ? t('disabled') : t('testUnavailable')))}
+            : toolsLoading
+              ? t('toolsLoading')
+              : testable
+                ? t('testHint')
+                : (server.unsupported ?? (server.disabled === true ? t('disabled') : t('testUnavailable')))}
           onClick={() => { onTest({ kind: 'source', key: server.key }) }}
         >
           {testing ? t('testing') : t('testConnection')}
@@ -134,8 +176,20 @@ function ServerRow(props: {
             {busy ? t('linking') : t('link')}
           </Button>
         )}
+        </div>
       </div>
-    </div>
+      {toolsExpanded && !hidden && toolsState !== undefined && (
+        <McpToolsPanel
+          id={toolsPanelId}
+          serverName={server.name}
+          state={toolsState}
+          locked={locked}
+          t={t}
+          onReload={onLoadTools}
+          onCollapse={toggleToolsAndFocus}
+        />
+      )}
+    </>
   )
 }
 
@@ -147,12 +201,18 @@ function SourceGroup(props: {
   readonly hiddenKeys: ReadonlySet<string>
   readonly locked: boolean
   readonly tests: Readonly<Record<string, McpTestState>>
+  readonly tools: Readonly<Record<string, McpToolsState>>
   readonly onLink: (server: PublicMcpServer) => void
   readonly onTest: (target: McpTestTarget) => void
+  readonly onToggleTools: (target: McpTestTarget) => void
+  readonly onLoadTools: (target: McpTestTarget) => void
   readonly onToggleHidden?: ((server: PublicMcpServer) => void) | undefined
   readonly t: McpSettingsSectionProps['t']
 }) {
-  const { group, filter, busy, hiddenKeys, locked, tests, onLink, onTest, onToggleHidden, t } = props
+  const {
+    group, filter, busy, hiddenKeys, locked, tests, tools, onLink, onTest, onToggleTools, onLoadTools,
+    onToggleHidden, t,
+  } = props
   const servers = group.servers.filter(server => matches(server, filter))
   if (servers.length === 0 && group.error === undefined) return null
   return (
@@ -173,8 +233,11 @@ function SourceGroup(props: {
           hidden={hiddenKeys.has(testKeyOf({ kind: 'source', key: server.key }))}
           locked={locked}
           testState={tests[testKeyOf({ kind: 'source', key: server.key })]}
+          toolsState={tools[testKeyOf({ kind: 'source', key: server.key })]}
           onLink={onLink}
           onTest={onTest}
+          onToggleTools={() => { onToggleTools({ kind: 'source', key: server.key }) }}
+          onLoadTools={() => { onLoadTools({ kind: 'source', key: server.key }) }}
           onToggleHidden={onToggleHidden === undefined ? undefined : () => { onToggleHidden(server) }}
           t={t}
         />
@@ -191,26 +254,38 @@ function DshRow(props: {
   readonly locked: boolean
   readonly loading: boolean
   readonly testState: McpTestState | undefined
+  readonly toolsState: McpToolsState | undefined
   readonly reconnectBusy: boolean
   readonly onEdit: (entry: DshMcpEntry) => void
   readonly onUnlink: (entry: DshMcpEntry) => void
   readonly onTest: (entry: DshMcpEntry) => void
   readonly onReconnect: (entry: DshMcpEntry) => void
+  readonly onToggleTools: () => void
+  readonly onLoadTools: () => void
   readonly onToggleHidden?: (() => void) | undefined
   readonly t: McpSettingsSectionProps['t']
 }) {
   const {
-    entry, busy, hidden, locked, loading, testState, reconnectBusy, onEdit, onUnlink, onTest, onReconnect,
-    onToggleHidden, t,
+    entry, busy, hidden, locked, loading, testState, toolsState, reconnectBusy, onEdit, onUnlink, onTest,
+    onReconnect, onToggleTools, onLoadTools, onToggleHidden, t,
   } = props
   const hideHelpId = useId()
+  const toolsPanelId = useId()
+  const toolsButtonRef = useRef<HTMLButtonElement>(null)
   const source = entry.source === 'profile'
     ? t('fromProfile')
     : entry.source === 'home' ? t('fromHome') : t('fromBundle')
   const testing = testState?.phase === 'running'
   const testable = isDshTestable(entry)
+  const toolsLoading = toolsState?.phase === 'loading'
+  const toolsExpanded = toolsState !== undefined && toolsState.expanded
+  const toggleToolsAndFocus = () => {
+    onToggleTools()
+    toolsButtonRef.current?.focus()
+  }
   return (
-    <div className="dsh-mcp-row" data-hidden={hidden || undefined}>
+    <>
+      <div className="dsh-mcp-row" data-hidden={hidden || undefined}>
       <div className="dsh-mcp-row-main">
         <div className="dsh-mcp-row-title">
           <span className="dsh-mcp-name">{entry.serverName}</span>
@@ -234,11 +309,34 @@ function DshRow(props: {
         <TestResultView
           state={hidden ? undefined : testState}
           t={t}
-          onReconnect={entry.enabled && !locked && !hidden ? () => { onReconnect(entry) } : undefined}
+          onReconnect={entry.enabled && !locked && !hidden && !toolsLoading ? () => { onReconnect(entry) } : undefined}
           reconnectBusy={reconnectBusy}
         />
       </div>
       <div className="dsh-mcp-row-actions">
+        <Button
+          ref={toolsButtonRef}
+          size="sm"
+          variant="outline"
+          className="dsh-mcp-tools-toggle"
+          disabled={testing || busy || locked || hidden || !testable}
+          title={hidden
+            ? t('hiddenActionHint')
+            : !testable
+              ? t('testUnavailable')
+              : toolsState?.phase === 'done' && !toolsExpanded
+                ? t('toolsHintCached')
+                : t('toolsHint')}
+          aria-label={toolsExpanded
+            ? t('toolsCollapseTarget', { name: entry.serverName })
+            : t('toolsShowTarget', { name: entry.serverName })}
+          aria-expanded={toolsExpanded}
+          aria-busy={toolsLoading || undefined}
+          aria-controls={toolsExpanded && !hidden ? toolsPanelId : undefined}
+          onClick={toggleToolsAndFocus}
+        >
+          {toolsExpanded ? t('toolsCollapse') : t('toolsShow')}
+        </Button>
         {onToggleHidden !== undefined && (
           <>
             <Button
@@ -263,8 +361,10 @@ function DshRow(props: {
         <Button
           size="sm"
           variant="outline"
-          disabled={testing || busy || locked || hidden || !testable}
-          title={hidden ? t('hiddenNotTested') : testable ? t('testHint') : t('testUnavailable')}
+          disabled={testing || busy || locked || hidden || toolsLoading || !testable}
+          title={hidden
+            ? t('hiddenNotTested')
+            : toolsLoading ? t('toolsLoading') : testable ? t('testHint') : t('testUnavailable')}
           onClick={() => { onTest(entry) }}
         >
           {testing ? t('testing') : t('testConnection')}
@@ -289,8 +389,20 @@ function DshRow(props: {
         >
           {busy ? t('unlinking') : t('unlink')}
         </Button>
+        </div>
       </div>
-    </div>
+      {toolsExpanded && !hidden && toolsState !== undefined && (
+        <McpToolsPanel
+          id={toolsPanelId}
+          serverName={entry.serverName}
+          state={toolsState}
+          locked={locked}
+          t={t}
+          onReload={onLoadTools}
+          onCollapse={toggleToolsAndFocus}
+        />
+      )}
+    </>
   )
 }
 
@@ -309,12 +421,18 @@ function SourcePanel(props: {
   readonly hiddenKeys: ReadonlySet<string>
   readonly locked: boolean
   readonly tests: Readonly<Record<string, McpTestState>>
+  readonly tools: Readonly<Record<string, McpToolsState>>
   readonly onLink: (server: PublicMcpServer) => void
   readonly onTest: (target: McpTestTarget) => void
+  readonly onToggleTools: (target: McpTestTarget) => void
+  readonly onLoadTools: (target: McpTestTarget) => void
   readonly onToggleHidden?: ((server: PublicMcpServer) => void) | undefined
   readonly t: McpSettingsSectionProps['t']
 }) {
-  const { group, busy, hiddenKeys, locked, tests, onLink, onTest, onToggleHidden, t } = props
+  const {
+    group, busy, hiddenKeys, locked, tests, tools, onLink, onTest, onToggleTools, onLoadTools,
+    onToggleHidden, t,
+  } = props
   return (
     <div className="dsh-mcp-source-panel">
       <div className="dsh-mcp-source-panel-head">
@@ -330,8 +448,11 @@ function SourcePanel(props: {
           hidden={hiddenKeys.has(testKeyOf({ kind: 'source', key: server.key }))}
           locked={locked}
           testState={tests[testKeyOf({ kind: 'source', key: server.key })]}
+          toolsState={tools[testKeyOf({ kind: 'source', key: server.key })]}
           onLink={onLink}
           onTest={onTest}
+          onToggleTools={() => { onToggleTools({ kind: 'source', key: server.key }) }}
+          onLoadTools={() => { onLoadTools({ kind: 'source', key: server.key }) }}
           onToggleHidden={onToggleHidden === undefined ? undefined : () => { onToggleHidden(server) }}
           t={t}
         />
@@ -348,8 +469,8 @@ function sourceKeyOf(group: McpSourceGroup): string {
 /** 页面主体。 */
 export function McpSettingsSection(props: McpSettingsSectionProps) {
   const {
-    t, useMcpSettings, refresh, clearNotice, link, unlink, test, testAll, setHidden, reconnect, loadEntry, updateEntry,
-    createEntry,
+    t, useMcpSettings, refresh, clearNotice, link, unlink, test, testAll, toggleTools, loadTools, setHidden,
+    reconnect, loadEntry, updateEntry, createEntry,
     setProjectSelected, clearProjects, addProject,
   } = props
   const snapshot: McpSnapshot = useMcpSettings(value => value)
@@ -377,8 +498,11 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
   }, [hiddenRowCount, showHidden])
   const busy = snapshot.busy
   const tests = snapshot.tests
+  const tools = snapshot.tools
   const filtered = filter.trim().toLowerCase()
   const runTest = (target: McpTestTarget) => { void test(target) }
+  const runToggleTools = (target: McpTestTarget) => { void toggleTools(target) }
+  const runLoadTools = (target: McpTestTarget) => { void loadTools(target) }
   const runDshTest = async (entry: DshMcpEntry) => {
     const result = await test({ kind: 'dsh', entryId: entry.entryId })
     if (entry.enabled && result !== undefined && !result.connected && shouldOfferReconnect(result)) {
@@ -435,9 +559,10 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
   const testAllState = snapshot.testAll
   const testableCount = collectTestGroups(data, hiddenSet).length
   const anyTestRunning = Object.values(tests).some(state => state.phase === 'running')
+  const anyToolsLoading = Object.values(tools).some(state => state.phase === 'loading')
   const batchLocked = testAllState !== undefined
   const interactionLocked = batchLocked || busy.length > 0
-  const testAllBlocked = batchLocked || anyTestRunning || busy.length > 0
+  const testAllBlocked = batchLocked || anyTestRunning || anyToolsLoading || busy.length > 0
   const toggleSourceHidden = hideAvailable
     ? (server: PublicMcpServer) => {
       const key = testKeyOf({ kind: 'source', key: server.key })
@@ -676,11 +801,14 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
                   locked={interactionLocked}
                   loading={editLoadingId === entry.entryId}
                   testState={tests[testKeyOf({ kind: 'dsh', entryId: entry.entryId })]}
+                  toolsState={tools[testKeyOf({ kind: 'dsh', entryId: entry.entryId })]}
                   reconnectBusy={busy.includes(`reconnect:${entry.entryId}`)}
                   onEdit={entryToEdit => { void openEditor(entryToEdit) }}
                   onUnlink={setPendingUnlink}
                   onTest={entryToTest => { void runDshTest(entryToTest) }}
                   onReconnect={runReconnect}
+                  onToggleTools={() => { runToggleTools({ kind: 'dsh', entryId: entry.entryId }) }}
+                  onLoadTools={() => { runLoadTools({ kind: 'dsh', entryId: entry.entryId }) }}
                   onToggleHidden={toggleDshHidden === undefined ? undefined : () => { toggleDshHidden(entry) }}
                   t={t}
                 />
@@ -755,8 +883,11 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
                     hiddenKeys={hiddenSet}
                     locked={interactionLocked}
                     tests={tests}
+                    tools={tools}
                     onLink={openLink}
                     onTest={runTest}
+                    onToggleTools={runToggleTools}
+                    onLoadTools={runLoadTools}
                     onToggleHidden={toggleSourceHidden}
                     t={t}
                   />
@@ -821,8 +952,11 @@ export function McpSettingsSection(props: McpSettingsSectionProps) {
                         hiddenKeys={hiddenSet}
                         locked={interactionLocked}
                         tests={tests}
+                        tools={tools}
                         onLink={openLink}
                         onTest={runTest}
+                        onToggleTools={runToggleTools}
+                        onLoadTools={runLoadTools}
                         onToggleHidden={toggleSourceHidden}
                         t={t}
                       />
@@ -1082,60 +1216,13 @@ function TestResultView(props: {
   )
 }
 
-/** 这些失败和连接状态有关，重连有机会恢复；配置类错误不提示重连。 */
-const RECONNECTABLE_FAILURES: ReadonlySet<TestFailureCode> = new Set([
-  'network',
-  'timeout',
-  'closed',
-  'exited',
-  'http-status',
-  'rpc-error',
-])
-
-function shouldOfferReconnect(result: TestConnectionResult): boolean {
-  const code = result.error?.code
-  return code !== undefined && RECONNECTABLE_FAILURES.has(code)
-}
-
-function testReason(
-  code: TestFailureCode | undefined,
-  t: McpSettingsSectionProps['t'],
-): string {
-  switch (code) {
-    case 'spawn-failed':
-      return t('testReasonSpawn')
-    case 'exited':
-      return t('testReasonExited')
-    case 'timeout':
-      return t('testReasonTimeout')
-    case 'network':
-      return t('testReasonNetwork')
-    case 'http-status':
-      return t('testReasonHttp')
-    case 'protocol':
-      return t('testReasonProtocol')
-    case 'rpc-error':
-      return t('testReasonRpc')
-    case 'unresolved':
-      return t('testReasonUnresolved')
-    case 'missing-command':
-    case 'missing-url':
-      return t('testReasonMissing')
-    case 'unsupported':
-      return t('testReasonUnsupported')
-    case 'closed':
-      return t('testReasonClosed')
-    default:
-      return t('testReasonUnknown')
-  }
-}
-
 function Header(props: {
   readonly t: McpSettingsSectionProps['t']
   readonly snapshot: McpSnapshot
   readonly onRefresh: () => void
 }) {
   const { t, snapshot, onRefresh } = props
+  const anyToolsLoading = Object.values(snapshot.tools).some(state => state.phase === 'loading')
   return (
     <header className="dsh-mcp-head">
       <div className="dsh-mcp-head-copy">
@@ -1145,7 +1232,7 @@ function Header(props: {
       <Button
         size="md"
         variant="outline"
-        disabled={snapshot.busy.length > 0 || snapshot.testAll !== undefined}
+        disabled={snapshot.busy.length > 0 || snapshot.testAll !== undefined || anyToolsLoading}
         onClick={onRefresh}
       >
         {snapshot.busy.includes('refresh') ? t('refreshing') : t('refresh')}

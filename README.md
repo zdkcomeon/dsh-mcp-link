@@ -44,6 +44,7 @@ dsh plugin --profile desktop add dsh-mcp-link   # Web profile 用 --profile web
 - **来源导航**：系统 MCP 按来源显示为顶部标签页，点击应用名称切换，下方只展示当前来源的服务。
 - **已链接识别**：根据传输方式、命令参数或 URL 判断服务是否已经接入 DSH，并在列表中显示 `已链接`。
 - **测试连接**：对已接入或扫描到的 MCP 新开一次握手，显示耗时、协议版本、服务信息和工具数量；失败时显示原因和诊断信息。
+- **查看工具**：每行提供 `查看工具` 按钮，按需读取并展开工具列表，查看工具名称、标题、描述、服务说明和顶层输入参数；支持按名称或描述筛选，读取工具会新开一次 MCP 握手。
 - **一键测试全部**：点击 `已接入 DSH` 标题旁的 `测试全部 MCP`，并发测试当前页面所有可测试的 MCP（已接入、系统和项目）；已链接到同一服务的多行共用一次探测，逐行更新结果并汇总成功和失败数量。
 - **隐藏 MCP 行**：每一行都提供 `隐藏` 按钮，隐藏后不再展示，也不会参与单行测试和 `测试全部 MCP`；工具栏的 `显示已隐藏` 可以临时展示并恢复，隐藏状态保存在本机。
 - **失败重连**：测试失败时弹框询问是否重连，批量测试时在已接入的 DSH 失败行内直接提供 `重连` 按钮；重连原地重载 mcp-client，完成后自动再测试一次。
@@ -94,7 +95,7 @@ dsh plugin --profile desktop add dsh-mcp-link   # Web profile 用 --profile web
 
 ## 环境要求
 
-- DeepSeek Harness `0.4.0-rc.1` 及之后的 0.4.x 版本；已在 DSH `0.4.0-rc.1` 的 desktop profile 上验证。
+- DeepSeek Harness `0.4.0-rc.2` 及之后的 0.4.x 版本；已在 DSH `0.4.0-rc.2` 的 desktop profile 上验证。
 - Node.js `24.22.3` 及以上（24.x 系列），或 `26.13.1` 及以上，用于本地构建和测试。
 - pnpm 11，用于安装依赖和构建。
 
@@ -176,9 +177,20 @@ pnpm build
 
 测试使用本机当前的配置和环境变量，但不会复用 DSH 已经建立的长连接。测试通过说明服务本身可以连上；如果工具调用仍然提示 `server is disconnected`，说明 DSH 侧的连接已经失效，可以重连这条 MCP。
 
+### 查看 MCP 工具
+
+每一行操作区的 `查看工具` 按钮会在行下方展开工具列表；首次展开或点击面板里的 `重新读取` 时，会按这条配置新开一次 MCP 握手读取 `tools/list`。
+
+- 每个工具显示名称、标题（如果服务提供）、描述和顶层输入参数；参数显示类型、是否必填、说明和枚举值，无法从 schema 推导出类型时会显示 `类型未声明`。
+- 工具较多时可以用面板里的筛选框按工具名称或描述过滤，列表区域限高滚动；过长的工具说明会在卡片内折叠，可以展开全文。服务在 `initialize` 响应里声明的 `instructions` 会显示在服务说明里。
+- 读取结果按行缓存；`收起工具` 只隐藏面板，再次展开不会重新连接，面板里的 `重新读取` 会重新握手。重新读取期间保留上一次的工具列表和筛选输入，不会把面板内容清空；收起后迟到的结果不会重新打开面板。
+- 修改配置、移除、隐藏或重连该行会清除对应缓存；刷新会清除所有工具缓存。`tools/list` 失败时会显示读取工具列表失败的原因，不会误报为没有工具。
+- 与测试连接一样，读取工具会新开连接，不复用 DSH 当前连接；只能单实例运行的服务可能受影响。已隐藏的行不能查看工具。
+- 最多返回 500 个工具详情，超过时页面会提示总数和已显示数量；过长的工具说明或参数说明会被截断。
+
 ### 隐藏与恢复
 
-- 每一行操作区的 `隐藏` 按钮会把对应 MCP 行从页面上去掉；隐藏的行不再展示、不参与 `测试全部 MCP`。勾选 `显示已隐藏` 后行内的 `测试连接`、`接入 DSH`、`编辑` 和 `移除` 仍会禁用，需要先 `恢复显示` 才能操作。
+- 每一行操作区的 `隐藏` 按钮会把对应 MCP 行从页面上去掉；隐藏的行不再展示、不参与 `测试全部 MCP`。勾选 `显示已隐藏` 后行内的 `查看工具`、`测试连接`、`接入 DSH`、`编辑` 和 `移除` 仍会禁用，需要先 `恢复显示` 才能操作。
 - 隐藏只作用于当前这一行：隐藏已链接的来源行不会隐藏对应的已接入 DSH 行，反之亦然；仍然显示的另一行会照常参与测试。被隐藏的条目仍然保留在源配置和 DSH profile 中，不会删除或改写任何配置。
 - 工具栏出现 `显示已隐藏（N）` 复选框，勾选后会临时展示隐藏的行并标记 `已隐藏`，点击 `恢复显示` 可以恢复；隐藏的行即使被显示也仍然不参与测试。勾选后再次点击 `隐藏` 会让该行保留显示并标记 `已隐藏`。
 - 隐藏或恢复成功后顶部会显示带 `撤销` 按钮的提示；隐藏失败时会显示错误原因。
@@ -236,6 +248,7 @@ Agent 可以直接调用 `mcp_link_reconnect` 工具重连：传错误信息里�
 | `POST` | `/api/mcp-setting/hidden` | 保存隐藏的 MCP 目标列表 |
 | `GET` / `POST` | `/api/mcp-setting/entry` | 读取详情、新增或编辑 MCP；POST 带 `entryId` 时为编辑 |
 | `POST` | `/api/mcp-setting/test` | 按 `entryId` 或扫描结果的 `key` 测试一次连接 |
+| `POST` | `/api/mcp-setting/tools` | 按 `entryId` 或扫描结果的 `key` 读取工具列表、说明和参数 |
 | `POST` | `/api/mcp-setting/reconnect` | 按 `entryId` 或 `serverName` 重新加载一条已接入的 MCP |
 
 DSH 0.3 起 Connection Fetch 路由只支持 `GET`、`HEAD` 和 `POST`，所以保存项目和编辑 MCP 使用 `POST`；`/api/mcp-setting/entry` 是否编辑由请求体是否带 `entryId` 区分。
@@ -269,6 +282,7 @@ DSH 0.3 起 Connection Fetch 路由只支持 `GET`、`HEAD` 和 `POST`，所以�
 - 同名但连接参数不同的 DSH 条目会显示 `名称冲突`；接入时会生成带数字后缀的建议名，也可以在弹窗中手动修改。
 - 写入配置后依赖 DSH HMR。HMR 未启用时，页面会提示重启后生效。
 - 测试连接会新开一个 stdio 子进程或 HTTP 会话，不复用 DSH 当前连接；只能单实例运行的服务可能在测试时产生额外实例或失败。
+- 查看工具同样会新开连接；工具列表最多返回 500 个详情，超过时会提示截断，过长的说明会被截断。
 - 连接测试的总超时为 20 秒。依赖 `npx` 冷启动或首次下载依赖的服务可能超时，可以稍后重试。
 - 测试通过只代表服务当前可以建立新的连接，不代表 DSH 持有的旧连接仍然有效。
 - 重连最多等待 20 秒让 mcp-client 完成重启；超时后它仍可能在后台继续重试，可以稍后再测试连接。
@@ -347,7 +361,9 @@ src/client/EntryEditor.tsx      新增与编辑表单
 src/client/JsonImportDialog.tsx JSON 导入弹窗
 src/client/import-json.ts       JSON 配置归一化
 src/client/WorkspaceSelect.tsx  工作区多选
+src/client/ToolsPanel.tsx       工具列表展开面板
 src/client/test-targets.ts      批量测试目标收集
+src/client/test-diagnostics.ts  测试失败原因与重连判断
 src/client/controller.ts        页面状态与接口调用
 src/client/styles.ts            页面样式
 tests/                          Node 单元测试
@@ -363,6 +379,7 @@ cordis.patch.yml                插件 bundle 的配置行
 - Links a server by appending an entry to the current profile's `cordis.patch.yml` through a YAML AST, so comments and untouched `!!js` scalars survive.
 - Scans project-level `.mcp.json`, `.cursor/mcp.json` and `.vscode/mcp.json` across the workspaces selected in DSH, and substitutes `${workspaceFolder}` and friends.
 - Tests a connection by opening a fresh stdio or Streamable HTTP handshake, then reports latency, negotiated protocol version, server info and tool count.
+- Lists an MCP's tools on demand, with descriptions, server instructions and top-level input parameters; the list can be filtered, and each reload opens a fresh handshake.
 - Tests every testable MCP on the page in one click through `Test all MCPs`, sharing one probe across linked rows and reporting per-row results plus a pass/fail summary; the search filter is ignored and incomplete or unsupported rows are skipped.
 - Hides any MCP row from the list and from `Test all MCPs`; hiding is row-local, so a visible linked row still runs. `Show hidden` temporarily reveals hidden rows so they can be restored, and the hidden list persists locally.
 - Reconnects a broken `@deepseek-ai/dsh-mcp-client` entry in place; the same operation is exposed to agents as the `mcp_link_reconnect` tool.
@@ -372,7 +389,7 @@ cordis.patch.yml                插件 bundle 的配置行
 dsh plugin --profile desktop add dsh-mcp-link   # use --profile web for the web profile
 ```
 
-Restart DSH, then open `MCP 链接` in the sidebar. Requires DSH `0.4.0-rc.1` or a later 0.4.x release and Node.js `24.22.3+` (or `26.13.1+`). Not supported: SSE transport, OAuth flows, and configs with unresolved `${input:...}` placeholders.
+Restart DSH, then open `MCP 链接` in the sidebar. Requires DSH `0.4.0-rc.2` or a later 0.4.x release and Node.js `24.22.3+` (or `26.13.1+`). Not supported: SSE transport, OAuth flows, and configs with unresolved `${input:...}` placeholders.
 
 ## License
 

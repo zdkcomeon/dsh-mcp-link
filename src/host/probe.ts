@@ -5,7 +5,7 @@
  * 因此它回答的是这份配置当前能不能连上服务，而不是 DSH 当前会话是否还活着。
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import type { McpTransport, TestFailureCode } from '../protocol.js'
+import type { McpToolInfo, McpToolParameter, McpTransport, TestFailureCode } from '../protocol.js'
 
 /** 与 DSH mcp-client 一致的客户端标识和协议版本。 */
 const CLIENT_INFO = Object.freeze({ name: 'dsh-mcp-link', version: '0.1.1' })
@@ -20,6 +20,16 @@ const STDERR_LIMIT = 4_000
 const DETAIL_LIMIT = 600
 /** 返回的工具名数量上限。 */
 const TOOL_NAME_LIMIT = 50
+/** 查看工具详情时返回的工具数量上限。 */
+const TOOL_DETAIL_LIMIT = 500
+/** 工具说明、服务说明和参数说明的长度上限。 */
+const TOOL_DESCRIPTION_LIMIT = 8_000
+const TOOL_TITLE_LIMIT = 500
+const PARAM_DESCRIPTION_LIMIT = 1_000
+const PARAM_NAME_LIMIT = 200
+const ENUM_VALUE_LIMIT = 200
+const ENUM_VALUES_LIMIT = 50
+const INSTRUCTIONS_LIMIT = 8_000
 
 /** 需要探测的连接参数；值已经由 Host 求值。 */
 export interface ProbeTarget {
@@ -47,18 +57,28 @@ export interface ProbeOutcome {
   readonly protocolVersion?: string
   readonly serverName?: string
   readonly serverVersion?: string
+  readonly serverInstructions?: string
   readonly toolCount?: number
   readonly toolNames?: readonly string[]
+  readonly tools?: readonly McpToolInfo[]
   readonly warning?: string
   readonly error?: ProbeFailure
+}
+
+/** 探测选项。 */
+export interface ProbeOptions {
+  /** 是否同时收集工具的说明和参数；默认只收集数量和名称。 */
+  readonly includeTools?: boolean
 }
 
 interface HandshakeResult {
   readonly protocolVersion?: string
   readonly serverName?: string
   readonly serverVersion?: string
+  readonly serverInstructions?: string
   readonly toolCount?: number
   readonly toolNames?: readonly string[]
+  readonly tools?: readonly McpToolInfo[]
   readonly warning?: string
 }
 
@@ -90,25 +110,35 @@ class ProbeError extends Error {
  * @param timeoutMs - 总超时，默认 20 秒。
  * @returns 连接结果；连接失败通过 `connected: false` 和 `error` 表达。
  */
-export async function probeMcp(target: ProbeTarget, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<ProbeOutcome> {
+export async function probeMcp(
+  target: ProbeTarget,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  options: ProbeOptions = {},
+): Promise<ProbeOutcome> {
   const startedAt = Date.now()
   const deadline = startedAt + timeoutMs
+  const includeTools = options.includeTools === true
   if (target.transport === 'stdio') {
     if (target.command === undefined || target.command.trim() === '') {
       return failureOutcome(startedAt, 'missing-command', 'stdio target has no command')
     }
-    return probeStdio(target, startedAt, deadline)
+    return probeStdio(target, startedAt, deadline, includeTools)
   }
   if (target.transport === 'streamable-http') {
     if (target.url === undefined || target.url.trim() === '') {
       return failureOutcome(startedAt, 'missing-url', 'streamable-http target has no url')
     }
-    return probeHttp(target, startedAt, deadline)
+    return probeHttp(target, startedAt, deadline, includeTools)
   }
   return failureOutcome(startedAt, 'unsupported', `transport ${target.transport} cannot be probed`)
 }
 
-async function probeStdio(target: ProbeTarget, startedAt: number, deadline: number): Promise<ProbeOutcome> {
+async function probeStdio(
+  target: ProbeTarget,
+  startedAt: number,
+  deadline: number,
+  includeTools: boolean,
+): Promise<ProbeOutcome> {
   let session: StdioSession
   try {
     session = new StdioSession(target)
@@ -116,7 +146,7 @@ async function probeStdio(target: ProbeTarget, startedAt: number, deadline: numb
     return failureFrom(error, startedAt, undefined)
   }
   try {
-    const result = await handshake(session, deadline)
+    const result = await handshake(session, deadline, includeTools)
     return { connected: true, durationMs: Date.now() - startedAt, ...result }
   } catch (error) {
     return failureFrom(error, startedAt, session.stderrTail())
@@ -125,10 +155,15 @@ async function probeStdio(target: ProbeTarget, startedAt: number, deadline: numb
   }
 }
 
-async function probeHttp(target: ProbeTarget, startedAt: number, deadline: number): Promise<ProbeOutcome> {
+async function probeHttp(
+  target: ProbeTarget,
+  startedAt: number,
+  deadline: number,
+  includeTools: boolean,
+): Promise<ProbeOutcome> {
   const session = new HttpSession(target)
   try {
-    const result = await handshake(session, deadline)
+    const result = await handshake(session, deadline, includeTools)
     return { connected: true, durationMs: Date.now() - startedAt, ...result }
   } catch (error) {
     return failureFrom(error, startedAt, undefined)
@@ -137,7 +172,7 @@ async function probeHttp(target: ProbeTarget, startedAt: number, deadline: numbe
   }
 }
 
-async function handshake(session: ProbeSession, deadline: number): Promise<HandshakeResult> {
+async function handshake(session: ProbeSession, deadline: number, includeTools: boolean): Promise<HandshakeResult> {
   const initialized = await session.request('initialize', {
     protocolVersion: PROTOCOL_VERSION,
     capabilities: {},
@@ -156,24 +191,30 @@ async function handshake(session: ProbeSession, deadline: number): Promise<Hands
     protocolVersion?: string
     serverName?: string
     serverVersion?: string
+    serverInstructions?: string
     toolCount?: number
     toolNames?: readonly string[]
+    tools?: readonly McpToolInfo[]
     warning?: string
   } = {}
   if (protocolVersion !== undefined) output.protocolVersion = protocolVersion
   const serverName = serverInfo === undefined ? undefined : asString(serverInfo.name)
   const serverVersion = serverInfo === undefined ? undefined : asString(serverInfo.version)
+  const serverInstructions = asString(result.instructions)
   if (serverName !== undefined) output.serverName = serverName
   if (serverVersion !== undefined) output.serverVersion = serverVersion
+  if (serverInstructions !== undefined) output.serverInstructions = shorten(serverInstructions, INSTRUCTIONS_LIMIT)
 
   if (capabilities !== undefined && asRecord(capabilities.tools) !== undefined) {
     try {
-      const listed = await listToolNames(session, deadline)
+      const listed = await listTools(session, deadline, includeTools)
       output.toolCount = listed.count
       if (listed.names.length > 0) output.toolNames = listed.names
+      if (listed.tools !== undefined) output.tools = listed.tools
     } catch (error) {
-      // 没有 tools/list 方法的服务仍算连接成功；其它错误作为非致命提示返回。
-      if (!(error instanceof ProbeError && error.code === 'rpc-error' && error.rpcCode === -32601)) {
+      // 没有 tools/list 方法的服务仍算连接成功；查看工具时把它作为失败提示，其它错误也作为非致命提示返回。
+      const missingMethod = error instanceof ProbeError && error.code === 'rpc-error' && error.rpcCode === -32601
+      if (!missingMethod || includeTools) {
         output.warning = `tools/list failed: ${shorten(messageOf(error))}`
       }
     }
@@ -181,32 +222,109 @@ async function handshake(session: ProbeSession, deadline: number): Promise<Hands
   return output
 }
 
-/** 读取工具列表，最多翻 10 页；名称只保留前 50 个。 */
-async function listToolNames(
+/** 读取工具列表，最多翻 10 页；名称保留前 50 个，详情保留前 500 个。 */
+async function listTools(
   session: ProbeSession,
   deadline: number,
-): Promise<{ count: number; names: string[] }> {
+  includeTools: boolean,
+): Promise<{ count: number; names: string[]; tools?: McpToolInfo[] }> {
   const names: string[] = []
+  const tools: McpToolInfo[] = []
   let count = 0
   let cursor: string | undefined
   for (let page = 0; page < 10; page++) {
     const params = cursor === undefined ? {} : { cursor }
     const listed = asRecord(await session.request('tools/list', params, remaining(deadline)))
-    const tools = listed === undefined ? undefined : listed.tools
-    if (Array.isArray(tools)) {
-      for (const tool of tools) {
-        const record = asRecord(tool)
-        const name = record === undefined ? undefined : asString(record.name)
+    const items = listed === undefined ? undefined : listed.tools
+    if (Array.isArray(items)) {
+      for (const item of items) {
+        const record = asRecord(item)
+        if (record === undefined) continue
+        const name = asString(record.name)
         if (name === undefined) continue
         count++
         if (names.length < TOOL_NAME_LIMIT) names.push(name)
+        if (includeTools && tools.length < TOOL_DETAIL_LIMIT) tools.push(toolInfoOf(record, name))
       }
     }
     const next = listed === undefined ? undefined : listed.nextCursor
     if (typeof next !== 'string' || next === '') break
     cursor = next
   }
-  return { count, names }
+  return includeTools ? { count, names, tools } : { count, names }
+}
+
+function toolInfoOf(record: Record<string, unknown>, name: string): McpToolInfo {
+  const annotations = asRecord(record.annotations)
+  const title = asString(record.title) ?? (annotations === undefined ? undefined : asString(annotations.title))
+  const description = asString(record.description)
+  const schema = asRecord(record.inputSchema)
+  const properties = schema === undefined ? undefined : asRecord(schema.properties)
+  const required = new Set(
+    schema !== undefined && Array.isArray(schema.required)
+      ? schema.required.filter((item): item is string => typeof item === 'string')
+      : [],
+  )
+  const parameters: McpToolParameter[] = []
+  if (properties !== undefined) {
+    for (const [paramName, value] of Object.entries(properties)) {
+      const param = asRecord(value)
+      const type = parameterTypeOf(param)
+      const paramDescription = param === undefined ? undefined : asString(param.description)
+      const enumValues = param === undefined ? undefined : enumValuesOf(param.enum)
+      parameters.push({
+        name: shorten(paramName, PARAM_NAME_LIMIT),
+        ...(type === undefined ? {} : { type: shorten(type, PARAM_NAME_LIMIT) }),
+        required: required.has(paramName),
+        ...(paramDescription === undefined ? {} : { description: shorten(paramDescription, PARAM_DESCRIPTION_LIMIT) }),
+        ...(enumValues === undefined ? {} : { enumValues }),
+      })
+    }
+  }
+  return {
+    name: shorten(name, PARAM_NAME_LIMIT),
+    ...(title === undefined ? {} : { title: shorten(title, TOOL_TITLE_LIMIT) }),
+    ...(description === undefined ? {} : { description: shorten(description, TOOL_DESCRIPTION_LIMIT) }),
+    parameters,
+  }
+}
+
+function schemaTypeOf(value: unknown): string | undefined {
+  if (typeof value === 'string' && value !== '') return value
+  if (!Array.isArray(value)) return undefined
+  const types = value.filter((item): item is string => typeof item === 'string' && item !== '')
+  return types.length === 0 ? undefined : types.join(' | ')
+}
+
+function parameterTypeOf(param: Record<string, unknown> | undefined): string | undefined {
+  if (param === undefined) return undefined
+  const direct = schemaTypeOf(param.type)
+  if (direct !== undefined) return direct
+  for (const key of ['anyOf', 'oneOf'] as const) {
+    const branches = param[key]
+    if (!Array.isArray(branches)) continue
+    const types: string[] = []
+    for (const branch of branches) {
+      const record = asRecord(branch)
+      const type = record === undefined ? undefined : schemaTypeOf(record.type)
+      if (type !== undefined && !types.includes(type)) types.push(type)
+    }
+    if (types.length > 0) return types.join(' | ')
+  }
+  const ref = asString(param.$ref)
+  return ref === undefined ? undefined : ref.replace(/^#\/(?:definitions|\$defs)\//u, '')
+}
+
+function enumValuesOf(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const values: string[] = []
+  for (const item of value) {
+    if (values.length >= ENUM_VALUES_LIMIT) break
+    if (typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean') {
+      values.push(shorten(String(item), ENUM_VALUE_LIMIT))
+    }
+  }
+  return values.length === 0 ? undefined : values
 }
 
 /** stdio 传输：新起一个子进程，按行读写 JSON-RPC。 */

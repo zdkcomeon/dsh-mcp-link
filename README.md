@@ -9,7 +9,7 @@
 [![DSH](https://img.shields.io/badge/DSH-0.4.x-blue.svg)](https://github.com/deepseek-ai/deepseek-harness)
 [![Publish to npm](https://github.com/zdkcomeon/dsh-mcp-link/actions/workflows/publish.yml/badge.svg)](https://github.com/zdkcomeon/dsh-mcp-link/actions/workflows/publish.yml)
 
-当前版本 `0.3.2` · DSH 0.4.x · Node.js 24.22.3+ · MIT License
+当前版本 `0.4.0` · DSH 0.4.x · Node.js 24.22.3+ · MIT License
 
 npm: [dsh-mcp-link](https://www.npmjs.com/package/dsh-mcp-link) · GitHub: [zdkcomeon/dsh-mcp-link](https://github.com/zdkcomeon/dsh-mcp-link) · 发版说明：[RELEASE_NOTES.md](RELEASE_NOTES.md)
 
@@ -318,11 +318,11 @@ pnpm verify      # build + typecheck + test
 `.github/workflows/publish.yml` 在推送 `v*` tag 时自动发布到 npm：
 
 1. 更新 `package.json` 的 `version` 和 `RELEASE_NOTES.md` 并提交。
-2. 推送与版本一致的 tag，例如 `v0.3.2`：
+2. 推送与版本一致的 tag，例如 `v0.4.0`：
 
 ```sh
-git tag v0.3.2
-git push origin v0.3.2
+git tag v0.4.0
+git push origin v0.4.0
 ```
 
 workflow 会检查 tag 与 `package.json` 版本一致，运行 `pnpm verify`，再通过 npm trusted publishing（OIDC）发布；如果该版本已经在 npm 上，则跳过发布。

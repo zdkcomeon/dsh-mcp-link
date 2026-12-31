@@ -1,3 +1,44 @@
+# dsh-mcp-link 0.4.0 发版说明
+
+- 发布日期：2026-12-31
+- 版本：0.4.0
+- 仓库：https://github.com/zdkcomeon/dsh-mcp-link
+- npm：https://www.npmjs.com/package/dsh-mcp-link
+
+## 版本概述
+
+适配 DeepSeek Harness 0.4.0-rc.2，并新增查看 MCP 工具、一键测试全部 MCP 和隐藏 MCP 行等能力。
+
+## 主要变化
+
+- 新增查看工具：每行的 `查看工具` 按钮会按需读取并展开工具列表，显示工具名称、标题、描述、顶层输入参数、枚举值和服务说明；支持按工具名称或描述筛选，结果按行缓存，可以重新读取。
+- 新增一键测试全部：`已接入 DSH` 标题旁的 `测试全部 MCP` 会并发测试当前页面所有可测试的 MCP，已链接到同一服务的多行共用一次探测，逐行更新结果并汇总成功和失败数量。
+- 新增隐藏 MCP 行：每一行都可以隐藏，隐藏后不再展示，也不参与单行测试和 `测试全部 MCP`；工具栏的 `显示已隐藏` 可以临时展示并恢复，隐藏状态保存在本机。
+- 新增 `POST /api/mcp-setting/tools` 接口，用于按 `entryId` 或扫描结果的 `key` 读取工具列表、服务说明和输入参数。
+- `engines.dsh` 更新为 `^0.4.0-rc.2`；DSH 客户端开发依赖更新为 `0.4.0-rc.2`，`peerDependencies` 中的 DSH 客户端包范围同步为 `^0.4.0-rc.2`；`@deepseek-ai/cordis` 保持 `~4.3.0`，`@deepseek-ai/schemastery` 保持 `~3.21.0`。
+- 补充查看工具、批量测试、隐藏和工具列表读取的测试，更新 README 和插件说明。
+
+## 兼容性
+
+- 支持 DSH `0.4.0-rc.2` 及之后的 0.4.x 版本；不再支持 DSH `0.4.0-rc.1` 及更早版本。
+- 构建需要 Node.js `24.22.3` 及以上（24.x 系列），或 `26.13.1` 及以上；使用 pnpm 11。
+- 已有的 profile patch、系统配置、项目配置和插件状态不需要迁移。
+
+## 安装与升级
+
+```sh
+dsh plugin --profile desktop add dsh-mcp-link@0.4.0
+```
+
+Web profile 使用 `--profile web`。升级 bundle 后需要重新组合一次，或在插件管理页重新启用，使新版本生效。
+
+## 验证
+
+- `pnpm verify` 通过，typecheck、build 和 70 个测试全部通过；`pnpm install --frozen-lockfile` 通过。
+- 在 DSH `0.4.0-rc.2` 的 desktop profile 中确认 `include:dsh-mcp-link` 为 active，`mcp_link_reconnect` 工具注册成功，`settings.section`、`main` 和 `sidebar.panellist` 三个 Slot 均为 active。
+
+---
+
 # dsh-mcp-link 0.3.2 发版说明
 
 - 发布日期：2026-12-29
